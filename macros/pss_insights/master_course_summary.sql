@@ -13,6 +13,7 @@
                 master_course,
                 ccx_id,
                 class_risk,
+                readiness_refreshed_at,
                 registered_learners,
                 {{ pss_context_active_on("class_start", "class_end", reporting_date) }}
                 as active
@@ -28,6 +29,9 @@
             select
                 master_course,
                 countIf(active = 1) as active_classes,
+                minOrNullIf(
+                    readiness_refreshed_at, active = 1
+                ) as class_readiness_refreshed_at,
                 countIf(active is null) as classes_with_unavailable_dates,
                 countIf(
                     active = 1 and registered_learners is null
@@ -45,6 +49,7 @@
             select
                 active.master_course as master_course,
                 progress.actor_id as actor_id,
+                minOrNull(progress.readiness_refreshed_at) as readiness_refreshed_at,
                 -- A shared learner with conflicting or missing bands needs review.
                 multiIf(
                     countIf(progress.readiness_status is null) > 0,
@@ -89,6 +94,7 @@
             select
                 master_course,
                 count() as observed_registered_learners,
+                minOrNull(readiness_refreshed_at) as learner_readiness_refreshed_at,
                 countIf(
                     band_status = 'missing_band'
                 ) as learners_with_missing_readiness,
@@ -125,26 +131,24 @@
         coalesce(
             counts.learners_with_conflicting_readiness, 0
         ) as learners_with_conflicting_readiness,
+        -- Class risk and deduplicated membership bands can come from different
+        -- refreshes.
+        coalesce(
+            least(
+                classes.class_readiness_refreshed_at,
+                counts.learner_readiness_refreshed_at
+            ),
+            classes.class_readiness_refreshed_at,
+            counts.learner_readiness_refreshed_at
+        ) as readiness_refreshed_at,
         coalesce(counts.on_target, 0) as on_target,
         coalesce(counts.borderline, 0) as borderline,
         coalesce(counts.at_risk, 0) as at_risk,
         on_target + borderline + at_risk as readiness_available,
         observed_registered_learners - readiness_available as readiness_unavailable,
-        if(
-            classes_with_unverified_rosters = 0,
-            on_target / nullIf(readiness_available, 0),
-            null
-        ) as pct_on_target,
-        if(
-            classes_with_unverified_rosters = 0,
-            borderline / nullIf(readiness_available, 0),
-            null
-        ) as pct_borderline,
-        if(
-            classes_with_unverified_rosters = 0,
-            at_risk / nullIf(readiness_available, 0),
-            null
-        ) as pct_at_risk,
+        on_target / nullIf(readiness_available, 0) as pct_on_target,
+        borderline / nullIf(readiness_available, 0) as pct_borderline,
+        at_risk / nullIf(readiness_available, 0) as pct_at_risk,
         coalesce(counts.final_attempted_learners, 0) as final_attempted_learners,
         coalesce(counts.final_passed_learners, 0) as final_passed_learners,
         coalesce(counts.final_unresolved_learners, 0) as final_unresolved_learners,

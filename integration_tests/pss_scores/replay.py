@@ -37,6 +37,7 @@ from sources import (
 class Fixture(inventory.Fixture):
     def dbt(self, command, *flags, quiz_score_rule=None, extra_vars=None):
         variables = {
+            **self.legacy_inputs,
             "pss_quiz_taxonomies_by_master": {MASTER: [30]},
             "pss_roster_reconciled_until_utc": "2099-01-01 00:00:00",
             "pss_period_start_utc": "2026-11-02 10:00:00",
@@ -238,19 +239,15 @@ def exercise(f):
     )
     verify_historical(f)
 
-    # Reload the header-only production defaults after testing approved fixture rules.
+    # Clear the opted-in fixture rules to exercise the native MeasureUp policy.
     f.dbt(
         "seed", "--select", "pss_measureup_attempt_rules", "pss_measureup_score_units"
     )
     refresh(f)
     f.expect(
-        "an unconfigured provider sitting preserves raw score, version and unknown eligibility",
-        "SELECT raw_score, score_status, isNull(score_pct), catalog_cut_score, "
-        "version_status, isNull(cut_score), eligibility_status, isNull(is_participation), "
-        "isNull(is_qualifying_final), isNull(attempt_number) "
-        "FROM reporting.rpt_pss_activity_attempts WHERE exam_attempt_id='102'",
-        "80\tscore_unit_unconfirmed\t1\t75\tversion_pairing_unconfirmed\t1\t"
-        "eligibility_rule_missing\t1\t1\t1",
+        "MeasureUp Finals require an explicit legacy rule",
+        "SELECT count() FROM reporting.rpt_pss_activity_attempts WHERE exam_attempt_id='102'",
+        "0",
     )
 
 

@@ -18,5 +18,21 @@ select
     and (
         final = 0 or (activity_type = 'Final Exam' and participation = 1)
     ) as valid_rule
-from {{ ref("pss_measureup_attempt_rules") }}
+from
+    (
+        {{
+            pss_optional_input(
+                var("pss_measureup_attempt_rules_model", none),
+                {
+                    "master_course": "String",
+                    "activity_type": "String",
+                    "flow_state": "String",
+                    "mode": "String",
+                    "is_participation": "UInt8",
+                    "is_eligible_practice": "UInt8",
+                    "is_qualifying_final": "UInt8",
+                },
+            )
+        }}
+    )
 group by master_course, activity_type, required_state, required_mode

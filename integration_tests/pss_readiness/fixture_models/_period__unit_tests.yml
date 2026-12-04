@@ -6,7 +6,6 @@ unit_tests:
       tags: [pss_readiness]
     overrides:
       vars:
-        pss_readiness_mean_activity_masters: [course-v1:O+Approved+R]
         pss_current_score_rules:
           course-v1:O+LMS+R: {Quiz: lms_subsection}
           course-v1:O+Provider+R: {Quiz: measureup_latest_finished}
@@ -27,14 +26,6 @@ unit_tests:
         format: sql
         rows: |
           select arrayJoin(['A','B','C','D','E','F','G','H','I']) as ccx_id,'L' as actor_id,1 as is_registered
-      - input: ref('int_pss_readiness_history_coverage')
-        format: sql
-        rows: |
-          select ccx_id, 'I' as institution_id, 'L' as actor_id, 'v' as snapshot_id,
-            arrayJoin(['Quiz','Lab','Practice Exam']) as activity_type, true as full_history,
-            toDateTime('2026-11-03','UTC') as checked_at,
-            cast(null as Nullable(DateTime)) as starts_at, starts_at as ends_at
-          from values('ccx_id String','A','B','C','D','E','F','G','H','I')
       - input: ref('int_pss_readiness_evidence')
         format: sql
         rows: |
@@ -59,20 +50,6 @@ unit_tests:
                 'course-v1:O+Zero+R','course-v1:O+Missing+R','course-v1:O+Approved+R')
           array join ['Quiz','Lab','Practice Exam'] as activity_type
           where activity_type!='Quiz' or master_course!='course-v1:O+Missing+R'
-      - input: ref('int_pss_activity_catalog')
-        format: sql
-        rows: |
-          select '' as institution_id,'' as ccx_id,'' as master_course,'' as activity_type,
-            '' as subsection_block_id,'' as snapshot_id,false as in_latest_publish limit 0
-      - input: ref('int_pss_master_publication')
-        format: sql
-        rows: |
-          select '' as master_course,'' as snapshot_id,toDateTime('2026-10-01') as published_time limit 0
-      - input: ref('int_pss_activity_attempt_coverage')
-        format: sql
-        rows: |
-          select '' as ccx_id,'' as subsection_block_id,'' as snapshot_id,
-            toDateTime('2026-11-02') as coverage_start,coverage_start as coverage_end limit 0
     expect:
       format: sql
       rows: |
@@ -94,5 +71,55 @@ unit_tests:
           ('E',1,1,'weight_unavailable','no_eligible_attempts',null,null,'weight_unavailable'),
           ('F',1,1,'zero_weight','no_eligible_attempts',null,null,'zero_eligible_weight'),
           ('G',0,0,'no_eligible_attempts','no_eligible_attempts',null,null,'no_eligible_attempts'),
-          ('H',2,2,'activity_aggregation_unapproved','no_eligible_attempts',null,null,'activity_aggregation_unapproved'),
+          ('H',2,2,'contributed','no_eligible_attempts',0.3,'At Risk',null),
           ('I',2,2,'contributed','no_eligible_attempts',0.3,'At Risk',null))
+
+  - name: pss_period_practice_weaknesses_use_dated_observations
+    model: fixture_period_weaknesses
+    description: Select eligible attempts at their UTC start, require their results before the end, and restrict the class before pooling.
+    given:
+      - input: ref('fixture_authorized_classes')
+        format: sql
+        rows: |
+          select 'I' as institution_id, 'A' as ccx_id
+      - input: ref('int_pss_class_scope')
+        format: sql
+        rows: |
+          select 'I' as institution_id, arrayJoin(['A','B']) as ccx_id, 'M' as master_course
+      - input: ref('int_pss_learner_class_context')
+        format: sql
+        rows: |
+          select ccx_id, actor_id, 1 as is_registered from values('ccx_id String,actor_id String',
+            ('A','rank'),('B','rank'),('A','late'),('A','outside'),('A','missing'),('A','undated'))
+      - input: ref('rpt_pss_activity_attempts')
+        format: sql
+        rows: |
+          select 'I' as institution_id, ccx_id, actor_id, attempt_key, 'measureup' as provider,
+            'Practice Exam' as activity_type, 1 as is_eligible_practice, 'approved' as eligibility_status, 1 as is_finished,
+            toDateTime64('2026-11-02 11:00:00',6,'UTC')+toIntervalMinute(start_minute) as attempted_at,
+            attempted_at+toIntervalMinute(duration) as attempt_finished_at
+          from values('ccx_id String,actor_id String,attempt_key String,start_minute Int16,duration Int16',
+            ('A','rank','r1',0,1),('A','rank','r2',45,2),('B','rank','other',0,1),('A','late','late',59,1),
+            ('A','outside','early',-1,3),('A','outside','boundary',60,3),('A','missing','missing',10,1))
+      - input: ref('int_pss_reporting_unlinked_attempts')
+        format: sql
+        rows: |
+          select 'I' as institution_id, 'A' as ccx_id, true as may_affect_practice_score, actor_id,
+            toDateTime64('2026-11-02 11:00:00',6,'UTC')+toIntervalMinute(minute) as attempted_at
+          from values('actor_id String,minute Nullable(Int32)',('rank',60),('undated',null))
+      - input: ref('rpt_pss_practice_subdomain_results')
+        format: sql
+        rows: |
+          select 'I' as institution_id, ccx_id, actor_id, attempt_key, 'D' as domain_id, 'S' as subdomain_id,
+            'Routing' as subdomain_name, 'verified' as mapping_status, 'counted' as coverage_status, correct_items, total_items,
+            toDateTime64('2026-11-02 11:00:00',6,'UTC')+toIntervalMinute(minute) as attempted_at
+          from values('ccx_id String,actor_id String,attempt_key String,minute Int16,correct_items UInt64,total_items UInt64',
+            ('A','rank','r1',0,1,1),('A','rank','r2',45,0,9),('B','rank','other',0,10,10),('A','late','late',59,0,9),
+            ('A','outside','early',-1,0,1),('A','outside','boundary',60,0,1))
+    expect:
+      format: sql
+      rows: |
+        select 'I' as institution_id, 'M' as master_course, 'A' as ccx_id, *,
+          if(actor_id='rank',[('D','S','Routing',1,10,0.1)],[]) as top_weaknesses
+        from values('actor_id String,ranking_status String',('rank','ranked'),('late','period_score_history_unavailable'),
+          ('outside','no_observed_practice'),('missing','item_or_mapping_unavailable'),('undated','eligibility_unavailable'))

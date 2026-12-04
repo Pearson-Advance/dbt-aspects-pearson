@@ -61,7 +61,6 @@ class Fixture(ScoresFixture):
             "pss_quiz_weakness_rules": {
                 MASTER: {"native": "equal_points", "measureup": "binary_0_1"}
             },
-            "pss_readiness_mean_activity_masters": [MASTER],
         }
         return super().dbt(
             command,
@@ -122,9 +121,9 @@ def verify_readiness(f):
         "4\t4",
     )
     f.expect(
-        "verified no activity and unavailable telemetry remain distinct",
+        "learners without observed activity have no readiness score",
         f"SELECT actor_id, isNull(readiness_score), readiness_unavailable_reason FROM {READINESS} WHERE ccx_id='{CLASS_B}' ORDER BY actor_id",
-        f"{ACTOR}\t1\tno_eligible_attempts\n{UNKNOWN}\t1\ttelemetry_unverified",
+        f"{ACTOR}\t1\tno_observed_activity\n{UNKNOWN}\t1\tno_observed_activity",
     )
     f.expect(
         "weighted 60 percent Quiz and nine of twelve practice items",
@@ -192,17 +191,15 @@ def exercise(f):
         f"SELECT readiness_status, abs(readiness_score-42/90)<1e-12, contributing_weight,lab_score FROM {READINESS} WHERE ccx_id='{CLASS_A}' AND actor_id='{ACTOR}'",
         "At Risk\t1\t90\t0",
     )
-    queries = [
-        "SELECT * FROM " + name + " ORDER BY ALL FORMAT JSONEachRow"
-        for name in (READINESS, WEAKNESSES, PRACTICE, QUIZ)
-    ]
-    prior = [f.sql(query) for query in queries]
+    queries = {}
+    for name in (READINESS, WEAKNESSES, PRACTICE, QUIZ):
+        columns = "* EXCEPT (readiness_refreshed_at)" if name == READINESS else "*"
+        queries[name] = f"SELECT {columns} FROM {name} ORDER BY ALL FORMAT JSONEachRow"
+    prior = {name: f.sql(query) for name, query in queries.items()}
     for iteration in (1, 2):
         refresh(f)
-        for query, expected in zip(queries, prior):
-            f.expect(
-                f"repeatable pass {iteration} " + query.split()[3], query, expected
-            )
+        for name, query in queries.items():
+            f.expect(f"repeatable pass {iteration} {name}", query, prior[name])
     verify_observed_tag_history(f, refresh)
     # Only a later LMS snapshot survives for this additional Quiz. It cannot
     # establish the date or the grade of a sitting in the selected hour.
@@ -243,19 +240,11 @@ def exercise(f):
         f"SELECT countIf(provider='native'), countIf(provider='measureup' AND has(item_statuses,'rule_unapproved')) > 0, countIf(isNotNull(score)) FROM {QUIZ}",
         "0\t1\t0",
     )
-    # Withdraw each source of period attestation in the disposable database.
-    f.sql("TRUNCATE TABLE reporting.pss_readiness_history_coverage")
-    period_status = f"SELECT ranking_status, length(top_weaknesses) FROM reporting.fixture_period_weaknesses WHERE actor_id='{OTHER}'"
-    f.expect(
-        "activity-level reconciliation covers the practice window",
-        period_status,
-        "ranked\t3",
-    )
     f.sql("TRUNCATE TABLE reporting.pss_attempt_coverage_evidence")
     f.expect(
-        "uncertified practice period remains unavailable",
-        period_status,
-        "interval_unverified\t0",
+        "dated practice items still rank without interval reconciliation",
+        f"SELECT ranking_status, length(top_weaknesses) FROM reporting.fixture_period_weaknesses WHERE actor_id='{OTHER}'",
+        "ranked\t3",
     )
     print(
         f.sql(

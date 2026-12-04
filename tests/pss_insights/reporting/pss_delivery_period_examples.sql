@@ -130,11 +130,12 @@ with
             'A' as ccx_id,
             '1' as actor_id,
             toNullable('unlinked') as subsection_block_id,
-            toDateTime('2026-02-20', 'UTC') as attempted_at
+            toDateTime('2026-02-20', 'UTC') as attempted_at,
+            'Lab' as activity_type
         union all
-        select 'I', 'A', '2', null, toDateTime('2026-03-01', 'UTC')
+        select 'I', 'A', '2', null, toDateTime('2026-03-01', 'UTC'), 'Lab'
         union all
-        select 'I', 'A', '1', 'partial', toDateTime('2026-02-10', 'UTC')
+        select 'I', 'A', '1', 'partial', toDateTime('2026-02-10', 'UTC'), 'Quiz'
     ),
     access_rows as (
         select *

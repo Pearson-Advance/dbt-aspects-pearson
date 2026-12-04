@@ -12,16 +12,21 @@ models:
       - name: actor_id
         data_tests: [not_null]
   - name: int_pss_reporting_class_coverage
-    description: Current institution/CCX/publication reconciliation for navigation and all Final Exam providers. e.g. withdrawn, expired or out-of-scope claims cannot certify an outcome.
+    description: >-
+      Current institution, CCX and publication reconciliation for navigation and Final Exam participation.
+      An unresolved submission affects the learner's final coverage for the applicable exam provider.
+      The default carries source linkage gaps and leaves unobserved history unverified. An explicitly configured reconciliation model can confirm coverage before its claims expire.
     columns:
       - name: ccx_id
         data_tests: [unique, not_null]
   - name: int_pss_reporting_coverage
-    description: The bounded score model ledger plus independent, unexpired all-history claims for the exact institution, CCX, publication and activity. Full-history evidence has two NULL bounds.
+    description: Coverage intervals from the scores model. An explicitly configured source can also confirm full history for the institution, CCX, publication and activity. Full-history evidence has two NULL bounds.
     columns:
       - name: ccx_id
         data_tests: [not_null]
       - name: subsection_block_id
         data_tests: [not_null]
   - name: int_pss_reporting_unlinked_attempts
-    description: Registered learner sittings that the score models could not assign to the class activity evidence. Restricted to the fields needed to withhold affected coverage claims.
+    description: One row per unlinked registered MeasureUp sitting and possible activity type. A gap can affect Practice by default. Other types require an explicit participation rule for the master. may_affect_practice_score excludes unlinked sittings with a known ineligible practice mode or unfinished default state from weakness rankings.
+  - name: int_pss_reporting_attempt_gaps
+    description: Scoped, unresolved submissions that could affect activity delivery or Final Exam participation. Source IDs are unique only within a provider.

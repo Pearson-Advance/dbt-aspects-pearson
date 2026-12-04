@@ -98,7 +98,7 @@ with
             selection_rule
     )
 select
-    ccx_id,
+    g.ccx_id as ccx_id,
     actor_id,
     subsection_block_id,
     institution_id,
@@ -122,9 +122,16 @@ select
     if(
         score_status = 'observed', arrayStringConcat(selected_sources, '+'), null
     ) as score_source,
+    if(
+        activity_type = 'Final Exam' and selected_sources = ['native'],
+        overview.current_lms_pass_mark_pct,
+        null
+    ) as current_lms_pass_mark_pct,
     observed_at as score_observed_at,
     selected_source_ids,
     native_grade_count,
     provider_attempt_count,
     evidence_gaps
-from grouped
+from grouped as g
+left join
+    {{ ref("int_pss_ccx_overview_dates") }} as overview on g.ccx_id = overview.ccx_id

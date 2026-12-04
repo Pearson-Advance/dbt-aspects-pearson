@@ -1,0 +1,126 @@
+unit_tests:
+  - name: test_pss_native_quiz_response_keeps_source_tags_without_a_sitting
+    model: int_pss_native_quiz_item_attribution
+    given:
+      - input: ref('int_pss_class_scope')
+        format: sql
+        rows: |
+          select 'ccx-v1:Org+C+R+ccx@1' as ccx_id, 'course-v1:Org+C+R' as master_course,
+            'institution' as institution_id, '1' as ccx_number
+      - input: ref('int_pss_native_item_evidence')
+        format: sql
+        rows: |
+          select 'ccx-v1:Org+C+R+ccx@1' as ccx_id, 'learner' as actor_id, id as source_result_id,
+            concat('ccx-block-v1:Org+C+R+ccx@', if(id='foreign','2','1'), '+type@problem+block@p') as source_problem_usage_key,
+            if(id='foreign','Quiz','Lab') as current_activity_type, 'whole_sitting_key_unavailable' as linkage_status,
+            toDateTime64(concat('2026-03-', day, ' 12:00:00'), 6, 'UTC') as statement_at,
+            toFloat64(2) as earned_points, toFloat64(3) as possible_points
+          from values('id String, day String', ('two-tags','05'), ('removed-tags','12'), ('now-lab','23'), ('foreign','05'))
+      - input: ref('int_pss_native_quiz_context')
+        format: sql
+        rows: |
+          select '' as ccx_id, '' as actor_id, '' as source_result_id, '' as attempt_key,
+            toDateTime64(0,6,'UTC') as attempted_at, '' as subsection_block_id, '' as problem_block_id,
+            '' as snapshot_id, '' as evidence_ref, '' as mapping_ref,
+            cast([], 'Array(Tuple(UInt64, UInt64, UInt64))') as objectives where false
+      - input: ref('int_pss_activity_type_history')
+        format: sql
+        rows: |
+          select 'ccx-v1:Org+C+R+ccx@1' as ccx_id, 'course-v1:Org+C+R' as master_course, 'section' as subsection_block_id,
+            revision as snapshot_id, kind as activity_type, toDateTime64(concat('2026-03-', day),6,'UTC') as valid_from,
+            if(day='01', toDateTime64('2026-03-20',6,'UTC'), NULL) as valid_until
+          from values('revision String, kind String, day String', ('quiz-version','Quiz','01'), ('lab-version','Lab','20'))
+      - input: ref('int_pss_course_tag_captures')
+        format: sql
+        rows: |
+          select 'course-v1:Org+C+R' as master_course, day as capture_id, 'observed' as capture_status,
+            '' as problem_block_id, toDateTime64(concat('2026-03-', day),6,'UTC') as observed_at
+          from values('day String', '01','10')
+      - input: ref('int_pss_quiz_problem_objectives')
+        format: sql
+        rows: |
+          select 'course-v1:Org+C+R' as master_course, day as capture_id, toDateTime64(concat('2026-03-',day),6,'UTC') as observed_at,
+            'block-v1:Org+C+R+type@problem+block@p' as problem_block_id, 'section' as subsection_block_id,
+            'taxonomy_scope_unavailable' as mapping_status, cast([], 'Array(Tuple(UInt64,UInt64,UInt64))') as objective_keys,
+            cast([], 'Array(Tuple(UInt64,UInt64,UInt64,String,String))') as labels, 'observed' as source_tags_status,
+            if(day='01', ['source-a','source-b'], []) as source_tags
+          from values('day String', '01','10')
+    expect:
+      format: sql
+      rows: |
+        select 'institution' as institution_id, 'course-v1:Org+C+R' as master_course, 'ccx-v1:Org+C+R+ccx@1' as ccx_id,
+          'learner' as actor_id, id as source_result_id,
+          if(id='foreign',NULL,'block-v1:Org+C+R+type@problem+block@p') as problem_block_id,
+          2. as earned_points, 3. as possible_points, '' as subsection_block_id, '' as claimed_attempt_key,
+          cast(NULL as Nullable(DateTime64(6,'UTC'))) as attempted_at, toDateTime64(concat('2026-03-', day, ' 12:00:00'),6,'UTC') as statement_at,
+          '' as snapshot_id, if(id='foreign',NULL,'section') as response_quiz_block_id, if(id='foreign',NULL,'quiz-version') as response_quiz_snapshot_id,
+          if(id='two-tags',['source-a','source-b'],[]) as source_tags, if(id='foreign','quiz_at_response_unverified','observed') as source_tags_status,
+          if(day='05','01','10') as tag_capture_id, toDateTime64(concat('2026-03-',tag_capture_id),6,'UTC') as tags_observed_at,
+          if(id='foreign','problem_absent','taxonomy_scope_unavailable') as tag_evidence_status,
+          false as has_mapping_claim, cast([], 'Array(Tuple(UInt64,UInt64,UInt64))') as claimed_objective_keys, claimed_objective_keys as objective_keys,
+          cast([], 'Array(Tuple(UInt64,UInt64,UInt64,String,String))') as labels, 'whole_sitting_key_unavailable' as link_status,
+          0 as unlinked_claims, link_status as mapping_status
+        from values('id String, day String', ('two-tags','05'), ('removed-tags','12'), ('foreign','05'))
+
+  - name: test_pss_native_quiz_points_require_a_single_approved_objective_or_an_explicit_allocation
+    model: int_pss_quiz_objective_items
+    overrides:
+      vars:
+        pss_quiz_weakness_rules:
+          course-v1:Org+Legacy+R: {native: equal_points}
+    given:
+      - input: ref('int_pss_native_quiz_item_attribution')
+        format: sql
+        rows: |
+          select 'institution' as institution_id, 'class' as ccx_id,
+            if(id='legacy','course-v1:Org+Legacy+R','course-v1:Org+C+R') as master_course,
+            'learner' as actor_id, 'section' as subsection_block_id, 'native:1' as claimed_attempt_key,
+            toDateTime64('2026-03-01',6,'UTC') as attempted_at, 'revision' as snapshot_id,
+            if(id='unlinked','whole_sitting_key_unavailable','linked') as link_status,
+            if(id='unapproved','unmapped','mapped') as mapping_status, id as problem_block_id,
+            2. as earned_points, 3. as possible_points, 0 as unlinked_claims,
+            arrayMap(x -> (toUInt64(1),toUInt64(2),toUInt64(x),'Domain',concat('Sub ',toString(x))),
+              multiIf(id='unapproved',[],id='single',[3],[3,4])) as labels,
+            arrayMap(x -> (x.1,x.2,x.3), labels) as objective_keys
+          from values('id String', 'single', 'multiple', 'legacy', 'unapproved','unlinked')
+      - input: ref('rpt_pss_activity_attempts')
+        format: sql
+        rows: |
+          select '' as activity_type, '' as provider, toUInt8(0) as is_participation, '' as attempt_key,
+            '' as ccx_id, '' as actor_id, '' as institution_id, '' as master_course, '' as subsection_block_id,
+            '' as exam_attempt_id, '' as exam_test_id, '' as version_status, toDateTime64(0,6,'UTC') as attempted_at where false
+      - input: ref('int_pss_measureup_quiz_item_evidence')
+        format: sql
+        rows: select '' as attempt_key, '' as question_id, '' as source_result_id, '' as linkage_status where false
+      - input: ref('rpt_pss_quiz_item_results')
+        format: sql
+        rows: |
+          select '' as ccx_id, '' as actor_id, '' as attempt_key, '' as provider_item_id, '' as item_catalog_status,
+            '' as exam_domain_id, '' as exam_subdomain_id, '' as item_key, '' as result_status, '' as item_outcome, 0. as provider_item_score where false
+      - input: ref('int_measureup_exam_attempt_domain_current')
+        format: sql
+        rows: select '' as source_id, '' as exam_attempt_id, '' as exam_domain_id where false
+      - input: ref('int_measureup_exam_attempt_subdomain_current')
+        format: sql
+        rows: select '' as source_id, '' as attempt_domain_id, '' as exam_subdomain_id where false
+      - input: ref('int_measureup_exam_question_attempt_current')
+        format: sql
+        rows: select '' as subdomain_attempt_id where false
+      - input: ref('int_measureup_exam_domain_current')
+        format: sql
+        rows: select '' as source_id, '' as exam_test_id, '' as name where false
+      - input: ref('int_measureup_exam_subdomain_current')
+        format: sql
+        rows: select '' as source_id, '' as exam_domain_id, '' as name where false
+    expect:
+      format: sql
+      rows: |
+        select 'institution' as institution_id,'class' as ccx_id,if(id='legacy','course-v1:Org+Legacy+R','course-v1:Org+C+R') as master_course,
+          'learner' as actor_id, 'section' as subsection_block_id, 'native' as provider, 'native:1' as attempt_key, toDateTime64('2026-03-01',6,'UTC') as attempted_at,
+          'revision' as assessment_version_id, 'verified' as version_status, if(id='unapproved','','studio:1') as taxonomy_id,
+          if(id='unapproved',NULL,'2') as domain_id, if(id='unapproved',NULL,sub) as subdomain_id,
+          if(id='unapproved',NULL,'Domain') as domain_name, if(id='unapproved',NULL,concat('Sub ',sub)) as subdomain_name,
+          if(id='legacy','equal_points','single_objective') as scoring_rule,
+          multiIf(id='multiple','multiple_objectives_unallocated',id='unapproved','unmapped','scored') as item_status, concat('native:',id) as item_key,
+          multiIf(id='single',2.,id='legacy',1.,NULL) as numerator, multiIf(id='single',3.,id='legacy',1.5,NULL) as denominator, 0 as quarantined_items
+        from values('id String, sub String', ('single','3'),('multiple','3'),('multiple','4'),('legacy','3'),('legacy','4'),('unapproved',''))

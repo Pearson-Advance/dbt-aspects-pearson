@@ -44,6 +44,8 @@ models:
         description: Resolved registered actors observed in the source.
       - name: observed_attempted_learners
         description: Distinct registered learners with positively qualified whole-activity participation in scope.
+      - name: all_observed_learners_attempted
+        description: True when each member of the nonempty, fully identified observed roster has a qualifying sitting in scope. NULL for unavailable inventory, invalid periods, or an unresolved or empty observed roster.
       - name: attempted_learners
         description: Exact coverage or all reconciled registered learners observed. Otherwise NULL.
       - name: participation_status

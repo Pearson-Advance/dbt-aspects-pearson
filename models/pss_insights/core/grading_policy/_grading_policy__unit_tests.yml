@@ -3,16 +3,16 @@ unit_tests:
     description: >
       Values are trimmed and an empty pass rule becomes null. Uses format: sql
       (see course_licensing/core/classes/_classes__unit_tests.yml for why).
-    model: int_pss_grading_policy_entries
-    given:
-      - input: ref("pss_grading_policy")
-        format: sql
-        rows: |
+    model: int_pss_configured_grading_policy
+    overrides:
+      macros:
+        pss_optional_input: |
           select ' course-v1:O+C+R ' as master_course, 'Final Exam' as activity_type,
               cast(40 as Nullable(Float64)) as weight,
               cast('measureup_cut_score' as Nullable(String)) as final_exam_pass_rule,
               cast(null as Nullable(Float64)) as final_exam_pass_mark
           union all select 'course-v1:O+C+R', 'Quiz', 60, '', null
+    given: []
     expect:
       format: sql
       rows: |
@@ -31,24 +31,139 @@ unit_tests:
       - input: ref("int_pss_grading_policy_entries")
         format: sql
         rows: |
-          select master_course, activity_type,
+          select master_course, activity_type, if(master_course='weights_only','studio','configuration') as weight_source,
                  multiIf(master_course = 'sum99' and activity_type = 'Final Exam', 29.,
                          master_course = 'null_weight' and activity_type = 'Lab', null,
                          master_course = 'bad_weight' and activity_type = 'Quiz', toFloat64('nan'),
                          base_weight) as weight,
-                 if(activity_type = 'Final Exam',
-                    if(master_course = 'provider', 'measureup_cut_score', 'native_pass_mark'), null)
+                 if(activity_type = 'Final Exam' and master_course not in ('weights_only','legacy_missing_final'),
+                    multiIf(master_course = 'provider', 'measureup_cut_score', master_course = 'openedx', 'openedx_course_passing_grade','native_pass_mark'), null)
                     as final_exam_pass_rule,
-                 if(activity_type = 'Final Exam' and master_course not in ('provider','no_mark'),
+                 if(activity_type = 'Final Exam' and master_course not in ('provider','openedx','no_mark','weights_only','legacy_missing_final'),
                     toNullable(75.), null) as final_exam_pass_mark
-          from values('master_course String',('native'),('provider'),('sum99'),('no_mark'),('null_weight'),('bad_weight'),('no_lab')) as masters
+          from values('master_course String',('native'),('provider'),('openedx'),('sum99'),('no_mark'),('null_weight'),('bad_weight'),('no_lab'),('weights_only'),('legacy_missing_final')) as masters
           cross join values('activity_type String, base_weight Float64',('Quiz',20),('Lab',0),('Practice Exam',50),('Final Exam',30)) as types
           where not (master_course = 'no_lab' and activity_type = 'Lab')
     expect:
       format: sql
       rows: |
         select * from values('master_course String, policy_row_count UInt64, has_four_activity_types UInt8, weights_valid UInt8, final_rule_valid UInt8, policy_status String',
-          ('native',4,1,1,1,'configured'),('provider',4,1,1,1,'configured'),
+          ('native',4,1,1,1,'configured'),('provider',4,1,1,1,'configured'),('openedx',4,1,1,1,'configured'),
           ('sum99',4,1,0,1,'invalid'),('no_mark',4,1,1,0,'invalid'),
           ('null_weight',4,1,0,1,'invalid'),('bad_weight',4,1,0,1,'invalid'),
-          ('no_lab',3,0,1,1,'invalid'),('absent',0,0,0,0,'missing'))
+          ('no_lab',3,0,1,1,'invalid'),('weights_only',4,1,1,0,'missing_final_rule'),('legacy_missing_final',4,1,1,0,'invalid'),('absent',0,0,0,0,'missing'))
+
+  - name: test_pss_published_weights_prefer_current_studio_revision
+    model: int_pss_grading_policy_entries
+    given:
+      - input: source('pss_event_sink','pss_subsection_assignment_types')
+        format: sql
+        rows: |
+          select course_key, snapshot_id, observed as grading_weights_observed,
+                 cast(weights as Array(Tuple(assignment_type String, weight_percent Float64))) as grading_weights
+          from values('course_key String, snapshot_id String, observed UInt8, weights Array(Tuple(String, Float64))',
+            ('new','old',1,[('Quiz',100)]),
+            ('new','head',0,[]),
+            ('new','head',1,[('Quiz',10),('Checkpoint',10),('Lab',0),('Practice Exam',50),('Final Exam',30)]),
+            ('new','head',1,[('Lab',0),('Quiz',10),('Checkpoint',10),('Practice Exam',50),('Final Exam',30)]),
+            ('final','head',1,[('Final Exam',100)]),
+            ('legacy','head',0,[]),
+            ('conflict','head',1,[('Quiz',100)]),('conflict','head',1,[('Lab',100)]),
+            ('stale','old',1,[('Quiz',100)]))
+      - input: ref('int_pss_master_publication')
+        format: sql
+        rows: |
+          select id as master_course, 'head' as snapshot_id, 'observed' as publication_status
+          from values('id String',('new'),('final'),('legacy'),('conflict'),('stale'))
+      - input: ref('int_pss_assignment_type_overrides')
+        format: sql
+        rows: |
+          select 'new' as master_course, 'Checkpoint' as assignment_type, 1 as mapping_count, 'Quiz' as mapped_type
+      - input: ref('int_pss_configured_grading_policy')
+        format: sql
+        rows: |
+          select * from values('master_course String, activity_type String, weight Float64, final_exam_pass_rule Nullable(String), final_exam_pass_mark Nullable(Float64)',
+            ('legacy','Quiz',10,NULL,NULL),('final','Final Exam',75,'native_pass_mark',80),('stale','Quiz',100,NULL,NULL))
+    expect:
+      format: sql
+      rows: |
+        select * from values('master_course String, activity_type Nullable(String), weight Nullable(Float64), final_exam_pass_rule Nullable(String), final_exam_pass_mark Nullable(Float64), weight_source String, snapshot_id Nullable(String)',
+          ('new','Quiz',20,NULL,NULL,'studio','head'),('new','Lab',0,NULL,NULL,'studio','head'),
+          ('new','Practice Exam',50,NULL,NULL,'studio','head'),('new','Final Exam',30,'openedx_course_passing_grade',NULL,'studio','head'),
+          ('final','Final Exam',100,'openedx_course_passing_grade',NULL,'studio','head'),('legacy','Quiz',10,NULL,NULL,'configuration',NULL),
+          ('conflict',NULL,NULL,NULL,NULL,'studio','head'))
+
+  - name: test_pss_studio_policy_reports_incomplete_and_unmapped_categories
+    model: int_pss_grading_policy_coverage
+    given:
+      - input: ref('int_pss_master_course_scope')
+        format: sql
+        rows: |
+          select 'one' as master_course
+      - input: ref('int_pss_grading_policy_entries')
+        format: sql
+        rows: |
+          select *, 'studio' as weight_source, cast(null as Nullable(String)) as final_exam_pass_rule,
+                 cast(null as Nullable(Float64)) as final_exam_pass_mark
+          from values('master_course String, activity_type Nullable(String), weight Nullable(Float64)',
+            ('one','Quiz',100),('unknown','Quiz',50),('unknown',NULL,50),('conflict',NULL,NULL))
+    expect:
+      format: sql
+      rows: |
+        select master_course, policy_row_count, toUInt8(0) as has_four_activity_types, weights_valid,
+               toUInt8(0) as final_rule_valid, policy_status
+        from values('master_course String, policy_row_count UInt64, weights_valid UInt8, policy_status String',
+          ('one',1,1,'incomplete_activity_types'),('unknown',2,1,'unmapped_assignment_type'),('conflict',1,0,'invalid'))
+
+  - name: test_pss_valid_weights_available_while_final_rule_pending
+    model: int_pss_grading_policy
+    given:
+      - input: ref('int_pss_grading_policy_coverage')
+        format: sql
+        rows: |
+          select * from values('master_course String, policy_status String, weights_valid UInt8',
+            ('weights','missing_final_rule',1),('bad','invalid',0))
+      - input: ref('int_pss_grading_policy_entries')
+        format: sql
+        rows: |
+          select master_course, 'Quiz' as activity_type, 20. as weight, 'studio' as weight_source,
+                 'v1' as snapshot_id, cast(null as Nullable(String)) as final_exam_pass_rule,
+                 cast(null as Nullable(Float64)) as final_exam_pass_mark
+          from values('master_course String',('weights'),('bad'))
+    expect:
+      format: sql
+      rows: |
+        select 'weights' as master_course, 'Quiz' as activity_type, 20. as weight, 'studio' as weight_source,
+               'v1' as snapshot_id, cast(null as Nullable(String)) as final_exam_pass_rule,
+               cast(null as Nullable(Float64)) as final_exam_pass_mark
+
+  - name: test_pss_valid_studio_weights_for_observed_readiness_types
+    model: int_pss_grading_policy
+    description: >
+      A new Quiz-only master supplies the Studio weight without pass-rule setup. A
+      partially mapped but arithmetically valid policy supplies the known Quiz weight.
+      Preserve the Final contract and discard invalid vectors and incomplete legacy inputs.
+    given:
+      - input: ref('int_pss_grading_policy_entries')
+        format: sql
+        rows: |
+          select master_course, activity_type, weight, weight_source, 'publication' as snapshot_id,
+            if(activity_type='Final Exam','openedx_course_passing_grade',null) as final_exam_pass_rule,
+            cast(null as Nullable(Float64)) as final_exam_pass_mark
+          from values('master_course String, activity_type Nullable(String), weight Nullable(Float64), weight_source String',
+            ('quiz_only','Quiz',100,'studio'),('mixed','Quiz',60,'studio'),('mixed',null,40,'studio'),
+            ('partial','Lab',50,'studio'),('partial','Final Exam',50,'studio'),('conflict','Quiz',null,'studio'),
+            ('invalid','Quiz',100,'studio'),('legacy','Quiz',100,'configuration'))
+      - input: ref('int_pss_grading_policy_coverage')
+        format: sql
+        rows: |
+          select * from values('master_course String, policy_status String, weights_valid UInt8',
+            ('quiz_only','incomplete_activity_types',1),('mixed','unmapped_assignment_type',1),
+            ('partial','incomplete_activity_types',1),('conflict','invalid',0),('invalid','invalid',0),('legacy','invalid',1))
+    expect:
+      format: sql
+      rows: |
+        select master_course, activity_type, weight, cast(null as Nullable(String)) as final_exam_pass_rule,
+          cast(null as Nullable(Float64)) as final_exam_pass_mark, 'studio' as weight_source, 'publication' as snapshot_id
+        from values('master_course String, activity_type String, weight Float64',
+          ('quiz_only','Quiz',100),('mixed','Quiz',60),('partial','Lab',50))

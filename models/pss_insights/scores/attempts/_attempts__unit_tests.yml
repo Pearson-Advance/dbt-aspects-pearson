@@ -29,10 +29,9 @@ unit_tests:
             ('lti_consumer','stable','linked'),('lti','moved','ambiguous_lti_parent'),('lti','missing','missing_lti_parent'))
   - name: test_pss_measureup_eligibility_rules_reject_ambiguity
     model: int_pss_measureup_attempt_rules
-    given:
-      - input: ref('pss_measureup_attempt_rules')
-        format: sql
-        rows: |
+    overrides:
+      macros:
+        pss_optional_input: |
           select 'M' as master_course, * from values(
             'activity_type String, flow_state String, mode String, is_participation UInt8, is_eligible_practice UInt8, is_qualifying_final UInt8',
             ('Final Exam','finished','Certification',1,0,1),
@@ -41,6 +40,7 @@ unit_tests:
             ('Final Exam','finished',' Practice ',1,0,0),
             ('Quiz','finished','practice',1,1,0),
             ('Practice Exam','finished','Practice',1,1,0))
+    given: []
     expect:
       format: sql
       rows: |
@@ -51,3 +51,176 @@ unit_tests:
             ('Final Exam','finished','practice',1,0,0,0),
             ('Quiz','finished','practice',1,1,0,0),
             ('Practice Exam','finished','practice',1,1,0,1))
+
+  - name: test_pss_measureup_score_unit_overrides_are_opt_in_and_unambiguous
+    model: int_pss_measureup_score_units
+    overrides:
+      macros:
+        pss_optional_input: |
+          select * from values('master_course String,score_unit String,accept_version_pairing UInt8',
+            ('legacy','percent',1),('repeated','fraction',1),('repeated','fraction',1),('invalid','points',0))
+    given: []
+    expect:
+      format: sql
+      rows: |
+        select * from values('master_course String,approved_unit String,version_pairing UInt8,valid_policy UInt8',
+          ('legacy','percent',1,1),('repeated','fraction',1,0),('invalid','points',0,0))
+
+  - name: test_pss_measureup_practice_uses_the_persisted_attempt_without_master_configuration
+    model: rpt_pss_activity_attempts
+    description: >
+      A new master uses fractional provider scores and the matched Practice Exam version.
+      Check a legitimate zero, a legacy percent override, unfinished and out-of-scope
+      evidence, unknown modes, and version conflicts.
+    given:
+      - input: ref('int_pss_measureup_attempt_attribution')
+        format: sql
+        rows: |
+          select id as exam_attempt_id, multiIf(startsWith(id,'legacy'),'configured',id='training','second-new','new') as master_course,
+                 'class' as ccx_id, 'institution' as institution_id, 'learner' as actor_id,
+                 id as subsection_block_id, if(endsWith(id,'undated'),NULL,kind) as type_at_start,
+                 if(endsWith(id,'undated'),'start_time_unavailable','classified') as classification_status,
+                 if(endsWith(id,'undated'),NULL,'revision') as snapshot_at_start, kind as activity_type, 'revision' as catalog_snapshot_id,
+                 true as activity_in_latest_publish, 'test' as exam_test_id, id as lti_launch_event_id,
+                 'launch' as launch_block_id, 'block' as master_block_id,
+                 toDateTime64('2026-03-10 09:00:00',6,'UTC') as first_parent_observed_at,
+                 if(endsWith(id,'undated'),NULL,first_parent_observed_at) as attempted_at, '2026-03-10 10:00:00' as raw_finish,
+                 raw_mode, raw_state, raw_score, 'True' as raw_passed, 'test' as catalog_test_id,
+                 '2026-03-01' as exam_last_updated,
+                 multiIf(id in ('no-mark','unmatched'), null, id='invalid-mark','120','57') as raw_cut_score,
+                 id='conflict' as version_conflict, id!='unmatched' as version_product_matches,
+                 'linked' as resolved_link_status
+          from values('id String, kind String, raw_mode String, raw_state String, raw_score String',
+            ('practice', 'Practice Exam',' Practice ','Finished','0.57'),
+            ('zero',     'Practice Exam','practice','finished','0.00'),
+            ('wrongunit','Practice Exam','practice','finished','85'),
+            ('unfinished','Practice Exam','practice','started','0.50'),
+            ('unknown',  'Practice Exam','other','finished','0.75'),
+            ('unknown-state','Practice Exam','practice','other','0.25'),
+            ('legacy-started','Practice Exam','practice','started','50'),
+            ('training', 'Practice Exam','training','finished','0.75'),
+            ('cert',     'Practice Exam','certification','finished','0.92'),
+            ('final',    'Final Exam','certification','finished','0.92'),
+            ('quiz',     'Quiz','practice','finished','0.75'),
+            ('new-undated','Final Exam','certification','finished','0.92'),
+            ('conflict', 'Practice Exam','practice','finished','1.00'),
+            ('no-mark', 'Practice Exam','practice','finished','1.00'),
+            ('invalid-mark', 'Practice Exam','practice','finished','1.00'),
+            ('unmatched','Practice Exam','practice','finished','1.00'),
+            ('legacy',   'Practice Exam','practice','finished','85'),
+            ('legacy-final','Final Exam','certification','finished','92'),
+            ('legacy-undated','Final Exam','certification','finished','92'))
+      - input: ref('int_pss_native_final_submissions')
+        format: sql
+        rows: |
+          select 'class' as ccx_id, 'institution' as institution_id, 'new' as master_course,
+            'learner' as actor_id, 'final' as subsection_block_id, mode,
+            toDateTime64('2026-03-10 09:00:00',6,'UTC') as attempted_at,
+            toDateTime64('2026-03-10 10:00:00',6,'UTC') as attempt_finished_at,
+            'revision' as attempt_catalog_snapshot_id, 'Final Exam' as catalog_activity_type,
+            'revision' as catalog_snapshot_id, true as activity_in_latest_publish,
+            exam_attempt_id, linkage_status
+          from values('exam_attempt_id String, mode String, linkage_status String',
+            ('42','timed','linked'),('100','proctored','linked'),('43','timed','invalid_attempt_times'))
+      - input: ref('mart_measureup_attempt_numbering')
+        format: sql
+        rows: |
+          select '' as exam_attempt_id, toNullable(toUInt64(1)) as attempt_number where false
+      - input: ref('int_pss_measureup_score_units')
+        format: sql
+        rows: |
+          select 'configured' as master_course, 'percent' as approved_unit,
+                 toUInt8(0) as version_pairing, true as valid_policy
+      - input: ref('int_pss_measureup_attempt_rules')
+        format: sql
+        rows: |
+          select 'configured' as master_course, activity_type, required_state, required_mode,
+                 toUInt8(1) as participation, toUInt8(0) as practice, final, true as valid_rule
+          from values('activity_type String, required_state String, required_mode String, final UInt8',
+            ('Practice Exam','finished','practice',0), ('Practice Exam','started','practice',0), ('Final Exam','finished','certification',1))
+    expect:
+      format: sql
+      rows: |
+        select 'class' as ccx_id, 'institution' as institution_id, multiIf(startsWith(id,'legacy'),'configured',id='training','second-new','new') as master_course,
+               'learner' as actor_id, id as subsection_block_id, if(id='legacy-undated',NULL,kind) as activity_type,
+               if(id='legacy-undated','start_time_unavailable','classified') as classification_status,
+               if(id='legacy-undated',NULL,'revision') as attempt_catalog_snapshot_id, kind as catalog_activity_type, 'revision' as catalog_snapshot_id,
+               true as activity_in_latest_publish, 'measureup' as provider, concat('measureup:',id) as attempt_key,
+               id as exam_attempt_id, 'test' as exam_test_id, id as lti_launch_event_id, 'launch' as launch_block_id,
+               toDateTime64('2026-03-10 09:00:00',6,'UTC') as first_parent_observed_at, 'block' as master_block_id,
+               raw_mode, lower(trim(raw_mode)) as mode, raw_state, lower(raw_state) as flow_state,
+               if(id='legacy-undated',NULL,first_parent_observed_at) as attempted_at, toDateTime64('2026-03-10 10:00:00',6,'UTC') as attempt_finished_at,
+               lower(raw_state)='finished' as is_finished, cast(NULL as Nullable(UInt64)) as provider_attempt_number,
+               raw_score, if(startsWith(id,'legacy'),'percent','fraction') as score_unit,
+               if(id='wrongunit','invalid_score','observed') as score_status, score_pct, true as is_passed,
+               'test' as catalog_test_id, toDateTime64('2026-03-01',6,'UTC') as version_updated_at,
+               if(id in ('no-mark','invalid-mark','unmatched'),NULL,toFloat64(57)) as catalog_cut_score,
+               version_status, if(version_status='verified',toFloat64(57),NULL) as cut_score,
+               eligibility_status, is_participation, is_eligible_practice, if(id='legacy-undated',NULL,toUInt8(id='legacy-final')) as is_qualifying_final,
+               if(kind='Final Exam',is_qualifying_final,is_eligible_practice) as sequence_eligibility,
+               multiIf(isNull(sequence_eligibility),'eligibility_unavailable', sequence_eligibility=0,'ineligible','numbered') as numbering_status,
+               if(sequence_eligibility=1,toUInt64(1),NULL) as attempt_number
+        from values('id String, kind String, raw_mode String, raw_state String, raw_score String, score_pct Nullable(Float64),
+          version_status String, eligibility_status String, is_participation Nullable(UInt8), is_eligible_practice Nullable(UInt8)',
+          ('practice', 'Practice Exam',' Practice ','Finished','0.57',57,'verified','approved',1,1),
+          ('zero',     'Practice Exam','practice','finished','0.00',0,'verified','approved',1,1),
+          ('wrongunit','Practice Exam','practice','finished','85',NULL,'verified','approved',1,1),
+          ('unfinished','Practice Exam','practice','started','0.50',50,'verified','unfinished_attempt',NULL,NULL),
+          ('unknown',  'Practice Exam','other','finished','0.75',75,'verified','unrecognized_mode',NULL,NULL),
+          ('unknown-state','Practice Exam','practice','other','0.25',25,'verified','unrecognized_flow_state',NULL,NULL),
+          ('legacy-started','Practice Exam','practice','started','50',50,'version_pairing_unconfirmed','approved',1,0),
+          ('training', 'Practice Exam','training','finished','0.75',75,'verified','approved',1,1),
+          ('cert',     'Practice Exam','certification','finished','0.92',92,'verified','ineligible_mode',0,0),
+          ('conflict', 'Practice Exam','practice','finished','1.00',100,'conflicting_version_history','approved',1,1),
+          ('no-mark', 'Practice Exam','practice','finished','1.00',100,'invalid_version_mark','approved',1,1),
+          ('invalid-mark','Practice Exam','practice','finished','1.00',100,'invalid_version_mark','approved',1,1),
+          ('unmatched','Practice Exam','practice','finished','1.00',100,'version_pairing_unconfirmed','approved',1,1),
+          ('legacy',   'Practice Exam','practice','finished','85',85,'version_pairing_unconfirmed','approved',1,0),
+          ('legacy-final','Final Exam','certification','finished','92',92,'version_pairing_unconfirmed','approved',1,0),
+          ('legacy-undated','Final Exam','certification','finished','92',92,'missing_start_time','start_time_unavailable',NULL,NULL))
+        union all
+        select 'class','institution','new','learner','final','Final Exam','classified','revision',
+               'Final Exam','revision',true,'native',concat('native:',id),id,NULL,NULL,NULL,NULL,'final',
+               mode,mode,'submitted','submitted',toDateTime64('2026-03-10 09:00:00',6,'UTC'),
+               toDateTime64('2026-03-10 10:00:00',6,'UTC'),true,NULL,NULL,NULL,'missing_score',NULL,
+               NULL,NULL,NULL,NULL,'not_applicable',NULL,'approved',1,0,1,1,'numbered',ordinal
+        from values('id String, mode String, ordinal UInt64', ('42','timed',1),('100','proctored',2))
+
+  - name: test_pss_measureup_diagnostics_explain_out_of_scope_and_unclassified_sittings
+    model: int_pss_measureup_attempt_diagnostics
+    given:
+      - input: ref('int_pss_measureup_attempt_attribution')
+        format: sql
+        rows: |
+          select id as exam_attempt_id, id as lti_launch_event_id, 'class' as ccx_id, id as subsection_block_id,
+                 master_course, type_at_start, 'Certification' as raw_mode, 'Finished' as raw_state,
+                 'linked' as resolved_link_status,
+                 if(type_at_start is null,'start_time_unavailable','classified') as classification_status
+          from values('id String, master_course String, type_at_start Nullable(String)',
+            ('practice','new','Practice Exam'), ('final','new','Final Exam'), ('undated','new',NULL),
+            ('legacy','configured','Final Exam'), ('legacy-undated','configured',NULL))
+      - input: ref('int_pss_measureup_attempt_rules')
+        format: sql
+        rows: |
+          select 'configured' as master_course, 'Final Exam' as activity_type, 'finished' as required_state,
+                 'certification' as required_mode, true as valid_rule
+      - input: ref('int_measureup_lti_launch_context_current')
+        format: sql
+        rows: |
+          select 'launch' as source_id, 'class' as course_id
+      - input: ref('int_pss_class_scope')
+        format: sql
+        rows: |
+          select 'class' as ccx_id
+      - input: ref('int_measureup_exam_test_attempt_current')
+        format: sql
+        rows: |
+          select '' as lti_launch_event_id where false
+    expect:
+      format: sql
+      rows: |
+        select * from values('exam_attempt_id Nullable(String), lti_launch_event_id String, ccx_id String, subsection_block_id Nullable(String), issue String',
+          ('final','final','class','final','outside_measureup_practice_scope'),
+          ('undated','undated','class','undated','start_time_unavailable'),
+          ('legacy-undated','legacy-undated','class','legacy-undated','start_time_unavailable'),
+          (NULL,'launch','class',NULL,'launch_without_attempt'))

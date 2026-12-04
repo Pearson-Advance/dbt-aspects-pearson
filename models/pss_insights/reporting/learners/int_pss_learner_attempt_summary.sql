@@ -2,7 +2,7 @@
 
 with
     finals_policy as (
-        select master_course, final_exam_pass_rule, final_exam_pass_mark
+        select master_course, final_exam_pass_rule
         from {{ ref("int_pss_grading_policy") }}
         where activity_type = 'Final Exam'
     ),
@@ -10,32 +10,24 @@ with
         select
             a.ccx_id as ccx_id,
             a.actor_id as actor_id,
-            a.activity_type = 'Final Exam' and a.is_qualifying_final = 1 as is_final,
+            if(
+                p.final_exam_pass_rule = 'measureup_cut_score', 'measureup', 'native'
+            ) as final_provider,
+            a.provider = final_provider
+            and a.activity_type = 'Final Exam'
+            and a.is_qualifying_final = 1 as is_final,
             a.activity_type = 'Practice Exam'
             and a.is_eligible_practice = 1 as is_practice,
-            (a.activity_type is null or a.activity_type = 'Final Exam')
+            a.provider = final_provider
+            and (a.activity_type is null or a.activity_type = 'Final Exam')
             and a.is_qualifying_final is null as final_eligibility_unknown,
             if(a.score_pct between 0 and 100, a.score_pct, null) as score_pct,
-            a.is_passed as provider_passed,
-            p.final_exam_pass_rule as pass_rule,
-            multiIf(
-                p.final_exam_pass_rule = 'native_pass_mark' and a.provider = 'native',
-                p.final_exam_pass_mark,
-                p.final_exam_pass_rule = 'measureup_cut_score'
-                and a.provider = 'measureup',
-                a.cut_score,
-                null
-            ) as pass_mark
+            a.is_passed as attempt_passed,
+            a.cut_score as pass_mark
         from {{ ref("rpt_pss_activity_attempts") }} as a
         inner join {{ ref("int_pss_class_scope") }} as c on a.ccx_id = c.ccx_id
         left join finals_policy as p on c.master_course = p.master_course
-        where
-            (
-                a.activity_type = 'Final Exam'
-                and (a.is_qualifying_final = 1 or a.is_qualifying_final is null)
-            )
-            or (a.activity_type is null and a.is_qualifying_final is null)
-            or (a.activity_type = 'Practice Exam' and a.is_eligible_practice)
+        where is_final or final_eligibility_unknown or is_practice
     ),
     adjudicated as (
         select
@@ -44,9 +36,7 @@ with
                 pass_mark between 0 and 100, score_pct >= pass_mark, null
             ) as policy_passed,
             if(
-                pass_rule = 'measureup_cut_score'
-                and provider_passed is not null
-                and provider_passed != policy_passed,
+                attempt_passed is not null and attempt_passed != policy_passed,
                 null,
                 policy_passed
             ) as passed

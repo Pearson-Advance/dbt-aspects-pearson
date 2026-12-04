@@ -5,19 +5,24 @@ These reporting models supply the shared calculations for Instructor Class Insig
 | Current report | Stable row key | Measures |
 | --- | --- | --- |
 | `rpt_pss_class_metrics` | CCX | Class dates, roster and readiness counts, risk, attention, all support reasons, grade and content progress, practice/final averages, weakest practice objective, final pass rate and delivery totals. Includes eligible classes with empty rosters or unverified inventory. |
-| `rpt_pss_learner_progress` | CCX and registered actor | LMS course grade, observed and verified unit visits, readiness fraction/band/reason, score sums and counts, qualifying Final Exam attempts and learner pass outcome. The same actor ID can have memberships in several classes. |
+| `rpt_pss_learner_progress` | CCX and registered actor | LMS course grade, distinct observed unit visits and applicable published units, readiness fraction/band/reason, score sums and counts, qualifying Final Exam attempts and learner pass outcome. The same actor ID can have memberships in several classes. |
 | `rpt_pss_class_activity_delivery` | CCX and applicable published master subsection | Type, order, registration, observed and verified participants, completion and difficulty. Includes published activities with no sitting. Sort Quiz/Lab difficulty by `activity_sequence`. |
 
 Each row carries its institution and master course. Scores and proportions are fractions on 0–1 except activity score columns ending in `_pct`, which use 0–100. Use IDs for identity and names for display.
+
+The Navy practice heat map and class weakness chart use `rpt_pss_practice_subdomain_results`.
+Group the eligible observations by their MeasureUp domain and subdomain IDs and divide the sum of
+correct items by the sum of total items. The provider supplies the hierarchy for each test.
+New masters require no domain records or cross-provider mappings from operators.
 
 ## Upstream evidence
 
 | Producer | Inputs used |
 | --- | --- |
 | [Class context](../context/README.md) | Eligible CCX and institution, local effective dates, resolved memberships, independently verified roster denominator and principal-to-class access. Observed resolved registrations can be known before the complete population is verified. |
-| [Activity inventory](../core/README.md) | Published subsection catalog, exact publication and class applicability, order, current grading policy, native Final Exam mark or MeasureUp cut-score rule. |
+| [Activity inventory](../core/README.md) | Published subsection catalog, exact publication and class applicability, order, current grading policy and source of the Final Exam rule. |
 | [Scores and attempts](../scores/README.md) | Current learner/activity scores and distinct linked whole sittings, UTC starts, participation, eligible practice and qualifying final flags, provider pass evidence and verified version-specific cut scores. Bounded attempt coverage comes from the reconciled activity ledger. |
-| [Readiness](../readiness/README.md) | `rpt_pss_learner_readiness_current` provides the per-membership fraction, band and unavailable reason. `rpt_pss_practice_subdomain_results` provides all eligible objective buckets. The class ranking uses the learner ranking's **status** and reconciled practice histories to assess gaps. It pools counts from the full detail, including objectives outside every learner's top three. |
+| [Readiness](../readiness/README.md) | `rpt_pss_learner_readiness_current` provides the per-membership fraction, band and unavailable reason. `rpt_pss_practice_subdomain_results` provides all eligible objective buckets. The class pools counts from every observed eligible subdomain for its registered learners, including subdomains outside each learner’s top three. Unresolved attempts or item mappings that could change the ranking keep the result unavailable. |
 | LMS and Aspects | Current course-grade-calculated xAPI evidence supplies the LMS grade fraction. A recorded zero contributes to the mean. Missing or contradictory scores remain unavailable. Navigation counts unique visits to applicable published units. Use the exact CCX tree when available and the reviewed class applicability for a master fallback. |
 
 ## Authorization and time
@@ -28,7 +33,7 @@ Build the authorized relation from `int_pss_instructor_class_access` using the a
 | --- | --- |
 | `pss_master_course_summary(authorized_classes, reporting_date)` | Computes distinct active classes and learners from authorized membership-level records. Effective start and end days are inclusive. Missing bounds produce a diagnostic count. A historical reporting date evaluates the current known bounds and membership snapshots. |
 | `pss_class_activity_delivery(start_utc, end_utc, authorized_classes)` | Filters qualified sittings by UTC start before joining them to current eligible learners and published activities. The lower bound is inclusive and upper bound exclusive. A window can change the participant count, completion and observed attempt average. The current learner/activity difficulty average remains a snapshot. |
-| `pss_class_delivery_by_type(authorized_classes, start_utc, end_utc)` | Reports completed, total and remaining for each activity type, including types with zero published activities. Omitting both dates uses the materialized current result. |
+| `pss_class_delivery_by_type(authorized_classes, start_utc, end_utc)` | Reports completed, total and remaining for each activity type, including types with zero published activities. It also counts activities attempted by every observed learner and those whose exact completion is unknown. Omitting both dates uses the materialized current result. |
 | Learner readiness and weakness for a selected period | Use the readiness scoped period macros when the analysis requires a newly calculated score or ranking. Filtering a class snapshot by refresh time does not recompute historical readiness. |
 
 The packaged [master summary](../../../integration_tests/pss_reporting/fixture_models/fixture_reporting_master.sql) and [period delivery](../../../integration_tests/pss_reporting/fixture_models/fixture_reporting_period.sql) show calls with an authorized relation.
@@ -37,24 +42,47 @@ The packaged [master summary](../../../integration_tests/pss_reporting/fixture_m
 
 | Decision | Calculation exposed for review |
 | --- | --- |
-| Readiness denominator | Count On Target, Borderline, At Risk and unavailable. Divide by learners with a calculated band for a verified roster. Low starts at 80% On Target, Medium at 70%, and High is below 70%. A zero denominator leaves risk NULL. Medium and High need attention. For High risk, return every available Quiz, Lab or Practice Exam mean strictly below 70%. |
+| Readiness denominator | Count On Target, Borderline, At Risk and unavailable. Divide by observed registered learners with a calculated band at the latest readiness refresh. Report the number with no band alongside the denominator. Low starts at 80% On Target, Medium at 70%, and High is below 70%. A zero denominator leaves risk NULL. Medium and High need attention. For High risk, return every available Quiz, Lab or Practice Exam mean strictly below 70%. |
 | Learners in multiple visible active classes | Count each registered actor once per master. A missing or conflicting membership band keeps that actor’s master readiness unavailable. Expose the two causes and any unverified roster separately. |
-| Final Exam retakes and pass evidence | Divide distinct qualifying passers by distinct qualifying attempters. Any qualifying pass wins across visible memberships. Adjudicate a score using the rule for that exam. Disagreement with a recorded provider pass flag or unknown eligible evidence leaves the outcome unresolved if it could change the result. No attempters gives a NULL rate. The native-mark path has a unit fixture. Production native Final Exam outcomes require an authentic qualifying whole sitting from the producer. |
+| Final Exam retakes and pass evidence | Divide distinct qualifying passers by distinct qualifying attempters. Any qualifying pass wins across visible memberships. Adjudicate a score using the rule for that exam. Disagreement with a recorded provider pass flag or unknown eligible evidence leaves the outcome unresolved if it could change the result. No attempters gives a NULL rate. Navy uses Open edX for its Final Exam. The current Aspects subsection score and CCX passing mark are available in the current scores report. A native timed or proctored submission establishes the attempt. The native grade event has no attempt ID. Its current score cannot establish a historical pass, so the native per-attempt score and pass-rate KPI can be unavailable. An explicitly configured legacy MeasureUp final uses its own verified cut score. |
 | Weighting | Practice and Final Exam means weight each eligible scored attempt equally. Quiz and Lab means weight each available current learner/activity score equally. An item-weighted practice subdomain uses pooled correct divided by pooled total. Show the counts and coverage status with the weakest subdomain. |
-| Content progress | Use distinct visited units divided by the applicable published units, with source reconciliation. Product and the LMS owner must identify the appropriate completion feed if they select completed units. |
+| Content progress | Divide distinct visited units by the applicable published units in the current CCX. Once a registered learner has a matched visit, other registered learners in the class can have zero observed progress. With no matched visits in the class, the ratio stays NULL unless the existing navigation coverage confirms a zero. A missing or empty unit denominator gives NULL. The class mean includes available learner ratios, including zeros. |
 | Period scope and empty rosters | Use the current roster, publication and policy. Use UTC attempt windows and the configured reporting timezone for class dates (UTC by default). An empty roster retains its known activity total and has NULL completed/remaining. An incomplete inventory or unresolved roster cannot certify a class completion total. |
 
 If A has one passer in one qualifying learner, and B has one passer in four, A's passer may also have failed in B. If the B passer is a different person, the combined population has two distinct passers in four distinct qualifying learners. The course rate is **50%**. The mean of the two class percentages would be **62.5%**. Restricting access to B returns **25%**.
 
 ## Reconciliation and refresh
 
-The default project builds the reports with the producer graph. Publication, policy, eligibility, coverage and native source approvals retain the upstream defaults. The two additional seeds ship header-only. Operators can supply reviewed relations via `pss_class_coverage_model` and `pss_activity_coverage_model`, with the same fields as the respective seeds.
+For the current dashboard display `readiness_refreshed_at` in UTC. It comes from the readiness
+materialization and passes through learner progress, including rows with no calculable band.
+A class carries the oldest available membership snapshot. The master summary takes the oldest
+snapshot used by either its active authorized classes or its deduplicated learner population.
+An empty population with no source snapshot has a NULL timestamp. The verified registered
+denominator remains available for metrics that require complete coverage.
 
-- `pss_reporting_class_coverage_evidence` binds all-history final participation and navigation coverage to an institution, CCX and current publication. Set `final_attempts_complete` or `navigation_complete` only after independently reconciling the applicable source population, class scope and history. The navigation check includes unit inventory. A persisted sitting with unresolved activity attribution can invalidate its owner’s negative final outcome while a known pass remains usable. Rows require `verified_at`, `valid_until` and an auditable `evidence_ref`.
-- `pss_activity_history_coverage` certifies all-history participation for the same scope and a specific published subsection. A covered finite window can also use the score models' `pss_attempt_coverage_evidence`. Absent proof, retain observed counts and withhold uncertain totals. A verified nonempty roster whose every member already has a qualifying sitting proves completion directly.
-- Review and renew certificates at a common source cutoff. Expired, conflicting, wrong-publication or absent evidence cannot certify the affected result. A materialized result reflects the evidence available at its last successful refresh. After evidence is withdrawn, refresh the affected dependency chain before exposing a revised snapshot.
+On an existing deployment, rebuild `int_pss_reporting_unlinked_attempts` before the practice ranking to install the updated diagnostic column. Update the navigation view and full-refresh `rpt_pss_learner_practice_weaknesses_current`, `rpt_pss_learner_readiness_current`, `rpt_pss_learner_progress` and `rpt_pss_class_metrics` in dependency order so the next scheduled refresh uses the updated columns and dependencies.
 
-All five reporting tables use four-hour replacement refreshes. The restricted table of unlinked MeasureUp sittings retains the source exam attempt ID and follows the same course-structure refresh as the canonical sitting table. Delivery, learner progress and class metrics all wait for this shared result. Class/catalog coverage follows course structure. Delivery follows the catalog, canonical attempts and current activity scores. Learner progress follows structure, the catalog, attempts, scores and current readiness. Class metrics follows learner progress, delivery, catalog, complete practice detail and learner practice ranking status. The ClickHouse `*_mv` definitions declare these dependencies. Check `system.view_refreshes` for last success, duration, rows, failures and the next scheduled refresh. The interval is a schedule. Source export lag and failed parents affect actual freshness.
+The default reporting graph uses the source records in ClickHouse. A new course
+requires no CSV or history certificate. The catalog supplies the published
+activities even when no learner has attempted them. Evidence of a qualifying
+sitting for every registered learner proves an activity complete. An omitted
+event or an unresolved learner can prevent an exact remaining count.
+
+Use `activities_attempted_by_all_observed_learners` for activities where every
+member of the nonempty, fully identified observed roster has a qualifying sitting.
+Until the full roster is known, those activities can also be counted in
+`activities_with_unknown_completion`. Check `catalog_status` alongside
+them because an incomplete catalog can omit activities. With a complete catalog
+and nonempty resolved roster, the exact completed and remaining counts become
+available when every activity has a known outcome.
+
+Deployments that already reconcile history can explicitly supply
+`pss_class_coverage_model` and `pss_activity_coverage_model`. Such claims apply
+only to the named institution, CCX, publication and period or activity, and expire
+at their declared cutoff. Without that evidence a missing Final sitting or an
+entire class with no recorded visits remains unverified.
+
+All five reporting tables use four-hour replacement refreshes. The restricted tables of unlinked MeasureUp attempts and native Final submissions follow the course-structure refresh. The reporting view combines unresolved submissions by provider and registered actor. The canonical attempt table waits for the native submissions refresh. Delivery, learner progress and class metrics consume the resulting evidence. Class/catalog coverage follows course structure. Delivery follows the catalog, canonical attempts and current activity scores. Learner progress follows structure, the catalog, attempts, scores and current readiness. The practice ranking follows eligible attempts, practice detail and unresolved MeasureUp attempts. Class metrics follows learner progress, delivery, catalog, practice detail and learner practice ranking status. The ClickHouse `*_mv` definitions declare these dependencies. Check `system.view_refreshes` for last success, duration, rows, failures and the next scheduled refresh. The interval is a schedule. Source export lag and failed parents affect actual freshness.
 
 ## Validation and release
 

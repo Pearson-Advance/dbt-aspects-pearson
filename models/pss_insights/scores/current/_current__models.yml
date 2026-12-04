@@ -8,7 +8,7 @@ models:
       actor and the exact master or class subsection key in its own catalog. Unmatched actors
       have a NULL actor_id. Statement IDs and UTC event times identify LMS observations. Grade time is the statement timestamp when present, otherwise the first emission. A changed or unavailable historical type cannot supply a current score.
       The router exports weighted_total_earned and weighted_total_possible as raw and max.
-      Counts and scores reflect the LMS subsection grade, including partial credit.
+      These total points can differ from Gradebook graded points or manual overrides.
       Raw responses, account names and learner personal information are excluded.
     columns:
       - name: linkage_status
@@ -52,6 +52,8 @@ models:
           - dbt_utils.accepted_range:
               min_value: 0
               max_value: 100
+      - name: current_lms_pass_mark_pct
+        description: Current positive course passing mark in percent exported for this CCX, shown alongside a native Final. Historical submissions have no score or mark attached by this field.
       - name: score_source
         description: Nullable String. Native LMS, MeasureUp or both sources in agreement.
       - name: score_observed_at

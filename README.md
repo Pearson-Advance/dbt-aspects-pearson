@@ -24,6 +24,12 @@ This repository is installed inside the dedicated Aspects dbt image, not inside 
 
 Do not independently move `packages.yml` to a newer `aspects-dbt` tag. Upgrade the custom package only as part of an explicit Aspects compatibility change.
 
+## PSS Insights inputs
+
+PSS models read the published Open edX catalog, CCX schedules, Course Licensing enrollments, Aspects events and MeasureUp practice results. After the plugins have provisioned their ClickHouse sources, the standard dbt job can process a new master without running `dbt seed` or adding per-course configuration. Observed counts and coverage fields distinguish data received at refresh from a verified complete history.
+
+The bundled legacy CSVs are disabled by default. Installations that intentionally use an existing override may select the corresponding model explicitly. To select a bundled CSV, also set `pss_enable_legacy_seeds: true`. See the [catalog inputs](models/pss_insights/core/README.md), [score rules](models/pss_insights/scores/README.md) and [reporting coverage](models/pss_insights/reporting/README.md).
+
 ## Repository structure
 
 ```text

@@ -39,31 +39,36 @@ PERIOD = "reporting.fixture_reporting_period"
 
 
 def verify_refresh_edges(f):
+    unlinked = "reporting_pss_restricted.int_pss_reporting_unlinked_attempts_mv"
     edges = {
         "rpt_pss_learner_progress": [
-            "rpt_pss_activity_attempts",
-            "rpt_pss_activity_scores_current",
-            "rpt_pss_learner_readiness_current",
+            "reporting.rpt_pss_activity_attempts_mv",
+            "reporting.rpt_pss_activity_scores_current_mv",
+            "reporting.rpt_pss_learner_readiness_current_mv",
+            unlinked,
         ],
         "rpt_pss_class_metrics": [
-            "rpt_pss_learner_progress",
-            "rpt_pss_class_activity_delivery",
-            "rpt_pss_practice_subdomain_results",
+            "reporting.rpt_pss_learner_progress_mv",
+            "reporting.rpt_pss_class_activity_delivery_mv",
+            "reporting.rpt_pss_practice_subdomain_results_mv",
+            "reporting.rpt_pss_learner_practice_weaknesses_current_mv",
+        ],
+        "rpt_pss_learner_practice_weaknesses_current": [
+            "reporting.rpt_pss_activity_attempts_mv",
+            "reporting.rpt_pss_practice_subdomain_results_mv",
+            unlinked,
         ],
         "rpt_pss_class_activity_delivery": [
-            "rpt_pss_activity_attempts",
-            "rpt_pss_activity_scores_current",
+            "reporting.rpt_pss_activity_attempts_mv",
+            "reporting.rpt_pss_activity_scores_current_mv",
+            unlinked,
         ],
     }
-    for model, parents in edges.items():
+    for model, required in edges.items():
         ddl = f.sql(f"SHOW CREATE TABLE reporting.{model}_mv FORMAT TSVRaw").replace(
             "`", ""
         )
         dependencies = ddl.split("DEPENDS ON ", 1)[1].split(" TO ", 1)[0]
-        required = ["reporting." + parent + "_mv" for parent in parents]
-        required.append(
-            "reporting_pss_restricted.int_pss_reporting_unlinked_attempts_mv"
-        )
         for parent in required:
             if parent not in dependencies:
                 raise AssertionError(f"Missing scheduled edge {model} -> {parent}")
@@ -249,15 +254,15 @@ def exercise(f):
         "SELECT status,last_score FROM reporting.rpt_measureup_exam_readiness",
         "fixture-provider-status\t0.97",
     )
-    reports = [LEARNERS, DELIVERY, CLASSES]
-    queries = [
-        f"SELECT * FROM {report} ORDER BY ALL FORMAT JSONEachRow" for report in reports
-    ]
-    prior = [f.sql(q) for q in queries]
+    queries = {}
+    for report in (LEARNERS, DELIVERY, CLASSES):
+        columns = "*" if report == DELIVERY else "* EXCEPT (readiness_refreshed_at)"
+        queries[report] = f"SELECT {columns} FROM {report} ORDER BY ALL FORMAT JSONEachRow"
+    prior = {report: f.sql(query) for report, query in queries.items()}
     for cycle in (1, 2):
         refresh(f)
-        for report, query, expected in zip(reports, queries, prior):
-            f.expect(f"repeat refresh {cycle} {report}", query, expected)
+        for report, query in queries.items():
+            f.expect(f"repeat refresh {cycle} {report}", query, prior[report])
     coach_a_grant(f, revoked=True)
     f.expect(
         "revoking A drops its pass immediately for this principal",

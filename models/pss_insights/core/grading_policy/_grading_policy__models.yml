@@ -3,10 +3,9 @@ version: 2
 seeds:
   - name: pss_grading_policy
     description: >
-      Hand-maintained copy of each master course's Studio grading policy,
-      mapped to the PSS activity types. Current policy only; history lives in
-      git and changes go through a reviewed PR. Exactly 4 rows per course;
-      weights 0-100 summing to 100.
+      Reviewed Final Exam pass rule and legacy weights. After Studio first exports
+      a master's weights, the publication supplies its current weights. An
+      explicit MeasureUp rule can identify a legacy Final Exam.
     columns:
       - name: master_course
         description: course-v1 key, same value as int_pss_class_scope.master_course.
@@ -22,8 +21,13 @@ seeds:
         description: 0-100, filled if and only if the rule is native_pass_mark.
 
 models:
+  - name: int_pss_configured_grading_policy
+    description: Normalized legacy weights and reviewed exam-specific pass rule.
+
   - name: int_pss_grading_policy_entries
-    description: Normalized current policy seed entries, including invalid rows for reconciliation.
+    description: >-
+      Current weights by source and publication. Includes unrecognized Studio
+      types (NULL activity_type) and conflicting weights for reconciliation.
 
   - name: int_pss_grading_policy_coverage
     description: >-
@@ -31,23 +35,24 @@ models:
       observable while the catalog continues to publish applicable activities. A
       configured policy has four distinct reporting types, finite 0–100 weights
       totaling 100 and an exam-specific rule. A MeasureUp final refers to its
-      test version's cut score, supplied by the score models. Studio policy updates
-      require a new reviewed seed and dbt seed run. This view describes the
-      current policy at query time.
+      test version's cut score. The default for published native Finals refers to
+      the current Open edX CCX passing grade. Individual submissions have no historical mark in this feed. Incomplete and unmapped published
+      activity types are identified separately.
     columns:
       - name: master_course
         data_tests: [unique, not_null]
       - name: policy_status
         data_tests:
           - accepted_values:
-              values: [configured, invalid, missing]
+              values: [configured, invalid, missing, missing_final_rule, incomplete_activity_types, unmapped_assignment_type]
 
   - name: int_pss_grading_policy
     description: >
-      One row per master course and activity type, read from the
-      validated pss_grading_policy seed. Consult int_pss_grading_policy_coverage
-      to distinguish missing and invalid policies before computing a weighted
-      score or a Final Exam pass rate.
+      One row per master course and activity type, with validated weights and the
+      exam-specific pass rule when available. A valid published weight vector also supplies
+      its identified Quiz, Lab and Practice Exam weights when other reporting types are
+      absent or unclassified. Consult int_pss_grading_policy_coverage
+      to inspect publication or configuration gaps before calculating a pass rate.
     data_tests:
       - dbt_utils.unique_combination_of_columns:
           combination_of_columns: ["master_course", "activity_type"]
@@ -65,9 +70,9 @@ models:
           - not_null
       - name: final_exam_pass_rule
         description: >
-          The native_pass_mark rule uses final_exam_pass_mark. The
+          The openedx_course_passing_grade rule identifies the native Final. The current-score report exposes the course passing mark from the CCX CourseOverview. Legacy native_pass_mark settings remain supported. The
           measureup_cut_score rule references the qualifying attempt's
           MeasureUp test version. The score models supply the provider evidence.
         data_tests:
           - accepted_values:
-              values: ["native_pass_mark", "measureup_cut_score"]
+              values: ["native_pass_mark", "measureup_cut_score", "openedx_course_passing_grade"]

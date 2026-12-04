@@ -35,15 +35,15 @@ models:
 
   - name: int_pss_measureup_attempt_diagnostics
     description: >
-      Restricted evidence for an unmapped surviving attempt or a scoped LTI launch
-      without a surviving attempt. Preserve the original integration identifiers
+      Restricted evidence for an unmapped or out-of-scope surviving attempt, or a
+      scoped LTI launch without a surviving attempt. Preserve the original integration identifiers
       for operational tracebacks. Launch-only evidence cannot establish a sitting.
 
   - name: int_pss_measureup_attempt_rules
     description: >
-      Approved rule per master, classified activity type, normalized flow state
-      and mode. Reject ambiguous or invalid configuration. A persisted practice
-      or final can qualify under its exact reviewed rule independently of its score.
+      Optional override per master, classified activity type, normalized flow state
+      and mode. Reject ambiguous or invalid configuration. A valid override can
+      qualify an additional activity type independently of its score.
     columns:
       - name: valid_rule
         data_tests:
@@ -52,7 +52,7 @@ models:
               quote: false
 
   - name: int_pss_measureup_score_units
-    description: Reviewed source unit and version-pairing policy per master. Reject repeated or malformed configuration.
+    description: Optional source unit and version-pairing overrides per master. Reject repeated or malformed configuration.
     columns:
       - name: valid_policy
         data_tests:
@@ -62,25 +62,28 @@ models:
 
   - name: rpt_pss_activity_attempts
     description: >
-      One linked MeasureUp whole-activity attempt per class and registered actor.
+      One whole-activity attempt per provider ID, class and registered actor.
+      Submitted native timed or proctored Finals and eligible MeasureUp activities
+      are linked using the applicable publication at the start. Practice Exam is
+      the default MeasureUp scope; other MeasureUp types require a valid override.
       Stored by institution, class, actor, subsection and attempt key. The
-      replacement refresh depends on the physical course-structure refresh and
-      reads current-state source models, including tombstone filtering.
+      four-hour replacement refresh follows the course-structure and restricted
+      native submission refreshes. It also reads the surviving MeasureUp records.
       Corrections or deletions may change prior periods. An unobserved attempt
       or an open eligibility rule cannot certify a zero.
     data_tests:
       - dbt_utils.expression_is_true:
           expression: "(numbering_status = 'numbered') = isNotNull(attempt_number) and (attempt_number is null or sequence_eligibility = 1)"
       - dbt_utils.expression_is_true:
-          expression: "(version_status = 'verified') = isNotNull(cut_score) and (cut_score is null or (cut_score between 0 and 100 and cut_score = catalog_cut_score))"
+          expression: "(cut_score is null or cut_score between 0 and 100) and ((version_status = 'verified') = isNotNull(cut_score)) and (cut_score is null or cut_score = catalog_cut_score)"
       - dbt_utils.expression_is_true:
           expression: "(score_status = 'observed') = isNotNull(score_pct) and (score_pct is null or score_pct between 0 and 100)"
     columns:
       - name: attempt_key
-        description: String provider namespace plus ExamTestAttempt primary key. Use exam_attempt_id for provider item joins.
+        description: Globally unique attempt key prefixed with the provider namespace.
         data_tests: [unique, not_null]
       - name: ccx_id
-        description: String exact launched CCX key.
+        description: Exact CCX of the exam submission or LTI launch.
         data_tests: [not_null]
       - name: actor_id
         description: String resolved xAPI actor belonging to this CCX.
@@ -91,7 +94,7 @@ models:
       - name: activity_type
         description: Nullable Studio activity type from the verified class publication covering the attempt start.
       - name: catalog_activity_type
-        description: Current or last observed catalog type for the same class subsection.
+        description: Current or last observed catalog type for the same class subsection. May be NULL for a historical Final.
       - name: attempt_catalog_snapshot_id
         description: Nullable observed Studio revision in effect at the provider start.
       - name: first_parent_observed_at
@@ -103,7 +106,7 @@ models:
       - name: activity_in_latest_publish
         description: Current publication flag from the class activity catalog.
       - name: attempted_at
-        description: Nullable UTC DateTime64(6) parsed from the provider-reported start. Apply half-open date windows after attempt numbering.
+        description: Nullable UTC DateTime64(6) from the timed, proctored or MeasureUp sitting start. Apply half-open date windows after numbering.
       - name: attempt_finished_at
         description: Nullable UTC DateTime64(6) parsed from the provider-reported finish.
       - name: provider_attempt_number
@@ -114,21 +117,21 @@ models:
           that exact test and mode also share its provider ordinal.
       - name: attempt_number
         description: >
-          Nullable UInt64 PSS ordinal per registered actor, CCX, logical
-          subsection, exact catalog test ID and normalized mode. Orders approved
+          Nullable UInt64 PSS ordinal per registered actor, CCX and logical
+          subsection. MeasureUp also partitions by exact catalog test ID and normalized mode. Orders approved
           practice or final sittings by their respective eligibility; Quiz and
           Lab use the participation rule. Start time, numeric provider PK and
           source PK break ties before display filtering.
       - name: numbering_status
         description: Explains a missing ordinal due to eligibility, time, test version or mode.
       - name: is_finished
-        description: Finished flow state with a known finish and no contradiction between source start and finish.
+        description: A linked native submission or finished MeasureUp state with a recorded finish and consistent timestamps.
       - name: raw_score
         description: Source decimal text, retained for missing, invalid and ambiguous-scale records.
       - name: score_pct
-        description: Nullable Float64 percent using the reviewed source unit. Zero survives any supported scale. Unfinished records may carry provisional source scores.
+        description: Nullable Float64 percent. The native exam submission event does not include an academic score. MeasureUp finalScore is a fraction by default. Unfinished MeasureUp records may carry provisional scores.
       - name: is_passed
-        description: Nullable Bool provider evidence. Unknown encodings are NULL. Preserve any disagreement with the score and exam rule.
+        description: Nullable Bool. MeasureUp supplies the provider pass flag. Native submission events carry no academic pass status.
       - name: exam_test_id
         description: Raw attempted ExamTest foreign key, including the original value when its catalog record is missing.
       - name: catalog_test_id
@@ -138,12 +141,12 @@ models:
       - name: catalog_cut_score
         description: Nullable Float64 percent validated from the referenced version's catalog. Independent of evidence that it applied at attempt time.
       - name: cut_score
-        description: Nullable Float64 percent. Requires an exact FK, version timestamp no later than the start, consistent observed version and threshold history, and verified provider version pairing for this master.
+        description: Nullable Float64 percent. MeasureUp requires the referenced catalog version to exist at the start with a consistent observed threshold. Default Practice Exam pairing also requires matching launch and catalog products. Explicit version-pairing overrides retain precedence.
       - name: is_participation
-        description: Nullable UInt8 activity delivery evidence under the exact approved state and mode rule.
+        description: Nullable UInt8 activity delivery evidence. By default, finished Practice Exam attempts in training or practice mode participate.
       - name: is_eligible_practice
         description: Nullable UInt8 practice eligibility. Zero outside Practice Exam. No score is required.
       - name: is_qualifying_final
-        description: Nullable UInt8 final eligibility. Zero outside Final Exam. No score is required.
+        description: Nullable UInt8 final eligibility. A verified native submission qualifies. MeasureUp requires an explicit Final rule. Eligibility is independent of the score.
       - name: eligibility_status
-        description: Missing rule, invalid rule or unverified finish is explicit. Downstream consumers must preserve unknown decisions.
+        description: Identifies source evidence and explicit rule errors. A started Practice Exam is unfinished. Unrecognized state or mode keeps eligibility unknown. A matching valid override retains precedence.

@@ -31,10 +31,17 @@ with
             attempt_key as source_id,
             attempt_finished_at as observed_at,
             is_finished,
-            if(activity_type is null, null, score_pct) as score_pct,
+            if(
+                activity_type is null
+                or (activity_type = 'Practice Exam' and is_eligible_practice is null),
+                null,
+                score_pct
+            ) as score_pct,
             multiIf(
                 activity_type is null,
                 'activity_type_at_start_unavailable',
+                activity_type = 'Practice Exam' and is_eligible_practice is null,
+                eligibility_status,
                 not is_finished,
                 'unfinished_attempt',
                 score_pct is null,
@@ -45,6 +52,11 @@ with
         where
             provider = 'measureup'
             and (activity_type is null or activity_type = catalog_activity_type)
+            and (
+                ifNull(activity_type, '') != 'Practice Exam'
+                or is_eligible_practice is null
+                or is_eligible_practice = 1
+            )
     )
 select *
 from native

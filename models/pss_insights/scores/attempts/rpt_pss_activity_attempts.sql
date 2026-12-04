@@ -5,13 +5,28 @@
         order_by="(institution_id, ccx_id, actor_id, subsection_block_id, attempt_key)",
         refreshable={
             "interval": "EVERY 4 HOUR",
-            "depends_on": [target.schema ~ ".dim_course_blocks_mv"],
+            "depends_on": [
+                target.schema ~ ".dim_course_blocks_mv",
+                target.schema ~ "_pss_restricted.int_pss_native_final_submissions_mv",
+            ],
+            "depends_on_validation": true,
         },
         tags=["pss_scores"],
     )
 }}
 
 with
+    notEmpty(ifNull(u.master_course, '')) as has_score_override,
+    notEmpty(ifNull(r.master_course, '')) as has_eligibility_override,
+    legacy_scope as (
+        -- A missing historical type prevents an exact override match. Keep the
+        -- possible legacy sitting without attributing it to its current type.
+        select
+            master_course, required_state, required_mode, max(final) as possible_final
+        from {{ ref("int_pss_measureup_attempt_rules") }}
+        where valid_rule and participation = 1
+        group by master_course, required_state, required_mode
+    ),
     linked as (
         select
             e.*,
@@ -61,7 +76,13 @@ select
     ) as is_finished,
     n.attempt_number as provider_attempt_number,
     e.raw_score as raw_score,
-    nullIf(u.approved_unit, '') as score_unit,
+    multiIf(
+        not has_score_override,
+        'fraction',
+        u.valid_policy,
+        nullIf(u.approved_unit, ''),
+        null
+    ) as score_unit,
     multiIf(
         empty(trim(ifNull(e.raw_score, ''))),
         'missing_score',
@@ -72,15 +93,17 @@ select
         'invalid_score',
         e.observed_score = 0,
         'observed',
-        not ifNull(u.valid_policy, false) or empty(ifNull(u.approved_unit, '')),
+        score_unit is null,
         'score_unit_unconfirmed',
-        u.approved_unit = 'fraction' and e.observed_score > 1,
+        score_unit = 'fraction' and e.observed_score > 1,
         'invalid_score',
         'observed'
     ) as score_status,
     if(
         score_status = 'observed',
-        if(u.approved_unit = 'fraction', e.observed_score * 100, e.observed_score),
+        -- The persisted decimal has two places. Remove multiplication noise
+        -- before comparing a fractional score with an integer pass mark.
+        if(score_unit = 'fraction', round(e.observed_score * 100, 8), e.observed_score),
         null
     ) as score_pct,
     multiIf(
@@ -104,33 +127,53 @@ select
         'missing_start_time',
         e.version_updated_at > e.attempted_at,
         'version_after_start',
+        if(
+            has_score_override,
+            not u.valid_policy or u.version_pairing != 1,
+            not ifNull(e.version_product_matches, false)
+            or ifNull(e.type_at_start, '') != 'Practice Exam'
+        ),
+        'version_pairing_unconfirmed',
         catalog_cut_score is null,
         'invalid_version_mark',
-        ifNull(u.valid_policy, false) = 0 or ifNull(u.version_pairing, 0) != 1,
-        'version_pairing_unconfirmed',
         'verified'
     ) as version_status,
     if(version_status = 'verified', catalog_cut_score, null) as cut_score,
     multiIf(
         e.classification_status != 'classified',
         e.classification_status,
-        empty(ifNull(r.master_course, '')),
-        'eligibility_rule_missing',
-        not r.valid_rule,
+        has_eligibility_override and not r.valid_rule,
         'invalid_eligibility_rule',
         e.flow_state = 'finished' and not is_finished,
         'finish_time_unverified',
+        not has_eligibility_override and e.flow_state = 'started',
+        'unfinished_attempt',
+        not has_eligibility_override and e.flow_state != 'finished',
+        'unrecognized_flow_state',
+        not has_eligibility_override
+        and e.mode not in ('training', 'practice', 'certification'),
+        'unrecognized_mode',
+        not has_eligibility_override and e.mode = 'certification',
+        'ineligible_mode',
         'approved'
     ) as eligibility_status,
-    if(eligibility_status = 'approved', r.participation, null) as is_participation,
     multiIf(
-        e.type_at_start != 'Practice Exam',
+        eligibility_status = 'ineligible_mode',
+        toUInt8(0),
+        eligibility_status = 'approved',
+        if(has_eligibility_override, r.participation, 1),
+        null
+    ) as is_participation,
+    multiIf(
+        e.type_at_start != 'Practice Exam' or eligibility_status = 'ineligible_mode',
         toUInt8(0),
         eligibility_status != 'approved',
         null,
-        r.practice
+        if(has_eligibility_override, r.practice, 1)
     ) as is_eligible_practice,
     multiIf(
+        e.type_at_start is null and not ifNull(legacy.possible_final, 0),
+        toUInt8(0),
         e.type_at_start != 'Final Exam',
         toUInt8(0),
         eligibility_status != 'approved',
@@ -184,3 +227,67 @@ left join
     and r.activity_type = e.type_at_start
     and r.required_state = e.flow_state
     and r.required_mode = e.mode
+left join
+    legacy_scope as legacy
+    on legacy.master_course = e.master_course
+    and legacy.required_state = e.flow_state
+    and legacy.required_mode = e.mode
+where
+    e.type_at_start = 'Practice Exam'
+    or (has_eligibility_override and r.valid_rule)
+    or (e.type_at_start is null and notEmpty(ifNull(legacy.master_course, '')))
+
+union all
+
+-- The native submission records participation. The LMS subsection grade is a separate
+-- snapshot.
+select
+    ccx_id,
+    institution_id,
+    master_course,
+    actor_id,
+    assumeNotNull(subsection_block_id) as subsection_block_id,
+    'Final Exam' as activity_type,
+    'classified' as classification_status,
+    attempt_catalog_snapshot_id,
+    catalog_activity_type,
+    catalog_snapshot_id,
+    activity_in_latest_publish,
+    'native' as provider,
+    concat('native:', exam_attempt_id) as attempt_key,
+    exam_attempt_id,
+    null as exam_test_id,
+    null as lti_launch_event_id,
+    null as launch_block_id,
+    null as first_parent_observed_at,
+    subsection_block_id as master_block_id,
+    mode as raw_mode,
+    mode,
+    'submitted' as raw_state,
+    'submitted' as flow_state,
+    attempted_at,
+    attempt_finished_at,
+    true as is_finished,
+    null as provider_attempt_number,
+    null as raw_score,
+    null as score_unit,
+    'missing_score' as score_status,
+    null as score_pct,
+    null as is_passed,
+    null as catalog_test_id,
+    null as version_updated_at,
+    null as catalog_cut_score,
+    'not_applicable' as version_status,
+    null as cut_score,
+    'approved' as eligibility_status,
+    toUInt8(1) as is_participation,
+    toUInt8(0) as is_eligible_practice,
+    toUInt8(1) as is_qualifying_final,
+    toUInt8(1) as sequence_eligibility,
+    'numbered' as numbering_status,
+    row_number() over (
+        partition by ccx_id, actor_id, subsection_block_id
+        order by attempted_at, toUInt64(exam_attempt_id), attempt_key
+    ) as attempt_number
+from {{ ref("int_pss_native_final_submissions") }}
+where linkage_status = 'linked'

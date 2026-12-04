@@ -222,14 +222,17 @@ with
             nullIf(toString(objective .3), '0') as subdomain_id,
             nullIf(objective .4, '') as domain_name,
             nullIf(objective .5, '') as subdomain_name,
-            JSONExtractString(
-                '{{ config_json }}', master_course, 'native'
+            coalesce(
+                nullIf(
+                    JSONExtractString('{{ config_json }}', master_course, 'native'), ''
+                ),
+                'single_objective'
             ) as scoring_rule,
             multiIf(
                 mapping_status != 'mapped',
                 mapping_status,
-                scoring_rule != 'equal_points',
-                'rule_unapproved',
+                scoring_rule = 'single_objective' and length(objective_keys) != 1,
+                'multiple_objectives_unallocated',
                 earned_points is null
                 or possible_points is null
                 or possible_points <= 0

@@ -29,6 +29,14 @@ models:
       - dbt_utils.unique_combination_of_columns:
           combination_of_columns: [ccx_id, source_result_id]
     columns:
+      - name: response_quiz_block_id
+        description: Verified Quiz subsection in the class at the response time. Available independently of an optional whole-sitting ID.
+      - name: response_quiz_snapshot_id
+        description: Class publication that places the response in this Quiz at the statement timestamp.
+      - name: source_tags
+        description: Array of original Studio tag identities, taxonomy names and parent relationships at the observed response. Earned and possible points remain on the single response row.
+      - name: source_tags_status
+        description: Reports source dictionary coverage or unavailable Quiz attribution at the response time. A verified empty tag array represents an untagged problem.
       - name: tag_capture_id
         description: Nullable Aspects course dump UUID used to resolve objectives at the selected response.
       - name: tags_observed_at
@@ -51,7 +59,9 @@ models:
       statements in their restricted evidence tables. The rule map is keyed by
       exact master course and provider in pss_quiz_weakness_rules. MeasureUp
       binary_0_1 requires answered and exactly 0 or 1 for each selected item.
-      Native equal_points divides both earned and possible points among distinct
+      By default a native item with one approved objective uses its source points. Multiple
+      objectives retain their identities and have no allocated points. An explicit native
+      equal_points override divides both earned and possible points among distinct
       eligible objectives, removing redundant parents within a domain. Scores never
       cross providers, taxonomy versions or master courses.
 
