@@ -15,3 +15,22 @@ unit_tests:
         select '1' as institution_ccx_id, '7' as institution_id, '3' as license_id, 'active' as license_status,
           'ccx-v1:O+C+R+ccx@11' as ccx_id, 'Class' as class_name, toNullable('course-v1:O+C+R') as master_course,
           true as master_course_from_ccx_key, '11' as ccx_number
+
+  - name: test_pss_master_scope_includes_first_licensed_publication
+    model: int_pss_master_course_scope
+    given:
+      - input: ref('int_pss_class_scope')
+        format: sql
+        rows: |
+          select * from values('master_course Nullable(String)',
+            ('course-v1:X+C+existing'),('course-v1:X+C+existing'),(NULL))
+      - input: source('pss_event_sink','pss_subsection_assignment_types')
+        format: sql
+        rows: |
+          select * from values('course_key String',
+            ('course-v1:X+C+new'),('course-v1:X+C+new'),('course-v1:X+C+existing'),(''))
+    expect:
+      format: sql
+      rows: |
+        select * from values('master_course Nullable(String)',
+          ('course-v1:X+C+new'),('course-v1:X+C+existing'))

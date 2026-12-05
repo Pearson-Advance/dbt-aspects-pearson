@@ -51,6 +51,7 @@ def source_tables(pearson, aspects):
         "course_licensing_institution_ccx",
         "course_licensing_course",
         "pss_subsection_assignment_types",
+        "pss_ccx_visible_subsections",
     ):
         yield table_statement(ddl, table)
     migrations = (

@@ -42,13 +42,29 @@ with
         where parsed_at is not null and id > 0
         group by tag_id, dictionary_at
     ),
-    taxonomy_first_seen as (
+    taxonomy_versions as (
         select
             id,
-            min(
-                parseDateTime64BestEffortOrNull(time_last_dumped, 6, 'UTC')
-            ) as first_seen
-        from {{ source("event_sink", "taxonomy") }}
+            assumeNotNull(parsed_at) as dictionary_at,
+            min(name) as taxonomy_name,
+            min(name) = max(name) and notEmpty(min(name)) and max(undated) = 0 as valid
+        from
+            (
+                select
+                    id,
+                    name,
+                    parseDateTime64BestEffortOrNull(
+                        time_last_dumped, 6, 'UTC'
+                    ) as parsed_at,
+                    countIf(parsed_at is null) over (partition by id) as undated
+                from {{ source("event_sink", "taxonomy") }}
+            )
+        where parsed_at is not null and id > 0
+        group by id, dictionary_at
+    ),
+    taxonomy_first_seen as (
+        select id, min(toNullable(dictionary_at)) as first_seen
+        from taxonomy_versions
         group by id
     ),
     scope as (
@@ -75,8 +91,29 @@ with
             c.subsection_block_id as subsection_block_id,
             c.is_latest_capture as is_latest_capture,
             c.capture_status as capture_status,
+            c.assigned_id as assigned_id,
             s.all_seen and c.observed_at >= s.scope_observed_at as scope_available,
             c.assigned_id != 0 and (not t.valid or t.taxonomy_id <= 0) as tag_unknown,
+            p.valid
+            and p.taxonomy_id = t.taxonomy_id
+            and p.tag_id != t.tag_id as source_parent_known,
+            c.assigned_id != 0
+            and (
+                tag_unknown
+                or not dictionary.valid
+                or empty(t.tag_name)
+                or (t.parent_id != 0 and (not source_parent_known or empty(p.tag_name)))
+            ) as source_tag_unknown,
+            tuple(
+                if(t.valid and t.taxonomy_id > 0, toUInt64(t.taxonomy_id), 0),
+                if(t.valid and dictionary.valid, dictionary.taxonomy_name, ''),
+                c.assigned_id,
+                if(t.valid, t.tag_name, ''),
+                if(t.valid and t.parent_id > 0, toUInt64(t.parent_id), 0),
+                if(source_parent_known, p.tag_name, ''),
+                if(t.valid, t.tag_external_id, ''),
+                if(t.valid, t.tag_lineage, '')
+            ) as source_tag,
             t.valid and has(s.approved_ids, t.taxonomy_id) as approved,
             t.parent_id = 0 as is_domain,
             p.valid
@@ -106,6 +143,10 @@ with
             tag_versions as p
             on p.tag_id = toUInt64(t.parent_id)
             and c.observed_at >= p.dictionary_at
+        asof left join
+            taxonomy_versions as dictionary
+            on dictionary.id = t.taxonomy_id
+            and c.observed_at >= dictionary.dictionary_at
     ),
     grouped as (
         select
@@ -115,6 +156,18 @@ with
             capture_id,
             subsection_block_id,
             is_latest_capture,
+            multiIf(
+                capture_status != 'observed',
+                capture_status,
+                countIf(source_tag_unknown) > 0,
+                'tag_dictionary_unavailable',
+                'observed'
+            ) as source_tags_status,
+            arraySort(
+                groupUniqArrayIf(
+                    source_tag, assigned_id != 0 and capture_status = 'observed'
+                )
+            ) as source_tags,
             multiIf(
                 capture_status != 'observed',
                 capture_status,
@@ -148,6 +201,8 @@ select
     capture_id,
     subsection_block_id,
     is_latest_capture,
+    source_tags_status,
+    source_tags,
     mapping_status,
     arraySort(
         arrayFilter(

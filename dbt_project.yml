@@ -39,6 +39,7 @@ seeds:
   dbt_aspects_pearson:
     pss_insights:
       +tags: ["pss_insights"]
+      +enabled: "{{ var('pss_enable_legacy_seeds', false) }}"
       pss_grading_policy:
         +column_types:
           master_course: String

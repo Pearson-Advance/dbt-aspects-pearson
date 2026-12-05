@@ -6,13 +6,13 @@ models:
   - name: int_pss_practice_item_counts
     description: >-
       Restricted item-decision inputs per eligible Practice Exam and surviving provider result,
-      with placeholders for observed empty attempt branches. The default binary_only requires
-      a finished sitting, a resolved source result, answered status and a scored binary item. Unrecognized provider item statuses require review. Product/provider owners
-      may configure pss_practice_item_rules per exact master. all_exported counts unanswered or
-      unscored as incorrect; scored_only excludes those rows. Both treat valid fractional scores
-      below one as incorrect. Values outside the confirmed binary/fractional scale are unresolved.
-      Incomplete eligible sittings require an explicit rule. The upstream score eligibility
-      rule confirms the admitted activity type, flow state and practice mode for this master.
+      with placeholders for observed empty attempt branches. Finished sittings use the MeasureUp
+      all_exported denominator by default. Each linked question counts once, including unanswered
+      or unscored questions. Only a score of 1 counts as correct. Unknown statuses, conflicting
+      evidence and out-of-range scores remain unresolved. A master-specific scored_only override
+      excludes unanswered and unscored questions. Unfinished eligible sittings require an explicit rule.
+      observed_domain_id and observed_subdomain_id preserve the foreign keys on the provider attempt
+      even when the catalog cannot verify their ancestry. Only verified objectives enter the ranking.
   - name: rpt_pss_practice_subdomain_results
     description: >-
       One eligible practice-mode MeasureUp sitting per provider domain and subdomain pair. The
@@ -35,7 +35,7 @@ models:
       - name: subdomain_score
         description: Nullable Float64 ratio of correct to total eligible items. An empty denominator has no score.
       - name: mapping_status
-        description: Verified persisted attempt-version pairing and catalog ancestry, or objective_unavailable when either is unresolved. Distinct provider PKs across versions remain distinct even when display names coincide.
+        description: Verified persisted attempt-version pairing and catalog ancestry, independently of the test's passing mark. An unresolved identity or ancestry produces objective_unavailable. Distinct provider PKs across versions remain distinct even when display names coincide.
       - name: coverage_status
         data_tests:
           - accepted_values:
@@ -59,8 +59,11 @@ models:
       (domain_id, subdomain_id, subdomain_name, correct_items, total_items, pooled_score).
       Order by unrounded ascending score, numeric subdomain PK, then raw subdomain/domain IDs.
       An unresolved eligible item, mapping or relevant eligibility keeps the ranking unavailable.
-      Current no_observed_practice does not attest all-time source coverage. Bounded rankings
-      require continuous certification for the learner or every applicable practice activity and an eligible sitting finished within the selected interval before its score can be used. The verified latest publication must already apply at the start of that interval.
+      no_observed_practice identifies a registered learner with no observed eligible
+      practice in scope. A known unfinished default-mode attempt contributes when it finishes.
+      The period query selects sittings by their UTC start within [start, end) and requires
+      an eligible sitting to finish before the end to use its scores. An unlinked candidate,
+      missing questions for an eligible sitting or an uncertain period outcome retains its reason.
     data_tests:
       - dbt_utils.unique_combination_of_columns:
           combination_of_columns: [ccx_id, actor_id]

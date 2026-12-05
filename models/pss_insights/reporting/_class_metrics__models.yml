@@ -35,14 +35,16 @@ models:
         description: Registered LMS people without a resolved actor.
       - name: roster_status
         description: Class context roster status for the class. The separate registered denominator also requires a reconciled source.
+      - name: readiness_refreshed_at
+        description: Oldest UTC readiness snapshot for observed class memberships. NULL when no snapshot is present.
       - name: readiness_available
         description: >
-          Number of roster members in a calculated readiness band. The three
-          band proportions use this denominator pending business review.
+          Observed registered learners with a calculated band. All three
+          readiness proportions use this denominator.
       - name: readiness_unavailable
         description: Observed resolved memberships without a calculated band. Additional unresolved identities are reported separately.
       - name: pct_on_target
-        description: On Target learners divided by readiness_available. A zero denominator or unverified roster yields NULL.
+        description: On Target learners divided by readiness_available. A zero denominator yields NULL.
       - name: class_risk
         description: >
           Low at 80% On Target or above, Medium from 70% up to 80%, and High
@@ -74,14 +76,13 @@ models:
         description: Mean available score over qualifying Final Exam attempts.
       - name: weakest_practice_status
         description: >
-          Ranked only when membership, inventory, practice participation and eligible
-          item attribution support a class-wide comparison. Full-history certificates
-          must match the current publication for each registered actor and Practice Exam.
-          An unlinked eligible candidate for a Practice Exam or an unknown activity type
-          leaves eligibility unresolved even with an otherwise valid certificate.
+          Ranks pooled questions from observed registered members at the latest refresh.
+          A candidate sitting with unresolved eligibility or item attribution can change
+          the winner and withholds the rank. A scope without scoreable questions has
+          no rank. Empty roster identifies an independently known empty registration.
         data_tests:
           - accepted_values:
-              values: [ranked, roster_unverified, empty_roster, inventory_unavailable, eligibility_or_item_unavailable, practice_history_unverified, no_eligible_items]
+              values: [ranked, empty_roster, eligibility_or_item_unavailable, no_observed_items]
       - name: weakest_practice_subdomain_name
         description: >
           Practice subdomain with the lowest pooled correct/total item count
@@ -101,6 +102,10 @@ models:
         description: Complete, incomplete or unavailable published inventory. See int_pss_class_catalog_coverage.
       - name: total_activities
         description: Count of applicable published activities when catalog coverage is complete.
+      - name: activities_attempted_by_all_observed_learners
+        description: Listed activities with a qualifying sitting for every member of the nonempty, fully identified observed roster. The full roster may still be unreconciled.
+      - name: activities_with_unknown_completion
+        description: Listed activities whose completion is unknown at this refresh. An incomplete catalog can omit additional activities.
       - name: completed_activities
         description: >
           Count attempted by every registered learner. NULL for empty rosters,

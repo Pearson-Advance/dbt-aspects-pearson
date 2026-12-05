@@ -21,7 +21,7 @@ with
                 ('final_only', 0, 0, 0, 10, 20, 'no_eligible_attempts', 'no_eligible_attempts', null, null, 'no_eligible_attempts'),
                 ('weight_missing', 0, 9, 12, 0, 20, 'weight_unavailable', 'contributed', null, null, 'weight_unavailable'),
                 ('unscored', 60, 0, 0, 10, 20, 'contributed', 'practice_item_coverage_unavailable', null, null, 'practice_item_coverage_unavailable'),
-                ('unknown', 60, 0, 0, 10, 20, 'contributed', 'telemetry_unverified', null, null, 'telemetry_unverified')
+                ('unknown', 60, 0, 0, 10, 20, 'contributed', 'eligibility_unavailable', null, null, 'eligibility_unavailable')
             )
             -- fmt: on
     ),
@@ -41,7 +41,7 @@ with
             ) as contribution_status,
             toUInt64(
                 contribution_status
-                not in ('no_eligible_attempts', 'telemetry_unverified')
+                not in ('no_eligible_attempts', 'eligibility_unavailable')
             ) as sitting_count,
             sitting_count as activity_count,
             multiIf(

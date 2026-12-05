@@ -34,8 +34,11 @@ with
                 'Borderline',
                 'At Risk'
             ) as readiness_status,
+            toDateTime64('2026-01-01 08:00:00', 6, 'UTC') as readiness_refreshed_at,
             toNullable(0.85) as course_grade,
-            toNullable(0.5) as content_progress,
+            multiIf(
+                c.ccx_id != '4', 0.5, n.number = 0, 0.0, n.number = 1, 0.4, null
+            ) as content_progress,
             toDecimal128(
                 multiIf(
                     c.ccx_id = '68', '0.70', c.ccx_id = '67', '0.69999999999999', '0.69'
@@ -69,6 +72,9 @@ with
                 ('69', '1', 'D', 'A', 'Routing', 0, 9, 'verified', 'counted'),
                 ('69', '0', 'D', 'B', 'Security', 1, 4, 'verified', 'counted'),
                 ('69', 'visitor', 'D', 'A', 'Routing', 99, 99, 'verified', 'counted'),
+                ('4', '0', 'D', '2', 'Observed', 7, 8, 'verified', 'counted'),
+                ('79', '0', 'D', '10', 'Other', 7, 8, 'verified', 'counted'),
+                ('79', '0', 'D', '2', 'Observed', 7, 8, 'verified', 'counted'),
                 ('5', '0', 'D', 'A', 'Routing', 0, 1, 'verified', 'counted'),
                 ('6', '0', 'D', 'A', 'Routing', 0, 1, 'verified', 'counted'),
                 ('70', '0', 'D', 'A', 'Routing', 0, 1, 'verified', 'counted'),
@@ -117,33 +123,12 @@ with
             master_course,
             actor_id,
             if(
-                ccx_id = '80' and actor_id = '1', 'eligibility_unavailable', 'ranked'
+                (ccx_id = '80' and actor_id = '1')
+                or (ccx_id in ('5', '6') and actor_id = '0'),
+                'eligibility_unavailable',
+                'ranked'
             ) as ranking_status
         from learners
-    ),
-    practice_history as (
-        select
-            ccx_id,
-            institution_id,
-            actor_id,
-            'v1' as snapshot_id,
-            'Practice Exam' as activity_type,
-            1 as full_history
-        from learners
-        where ccx_id != '71' or actor_id != '0'
-    ),
-    unlinked as (
-        select *
-        from
-        values
-            (
-                'institution_id String, ccx_id String, actor_id String, activity_type Nullable(String)',
-                ('institution', '5', '0', null),
-                ('institution', '6', '0', 'Practice Exam'),
-                ('institution', '68', '0', 'Quiz'),
-                ('other', '68', '0', 'Practice Exam'),
-                ('institution', '69', 'visitor', null)
-            )
     ),
     catalogs as (
         select
@@ -178,7 +163,8 @@ with
             c.master_course as master_course,
             if(
                 c.ccx_id in ('71', '3'), null, toUInt8(c.ccx_id = '69')
-            ) as delivery_complete
+            ) as delivery_complete,
+            c.ccx_id in ('69', '71') as all_observed_learners_attempted
         from classes as c
         where c.ccx_id != '1'
     ),
@@ -192,8 +178,6 @@ with
                 "delivered",
                 "toDate('2026-01-01')",
                 "practice_ranks",
-                "practice_history",
-                "unlinked",
             )
         }}
     ),
@@ -206,7 +190,7 @@ with
                 ('1', 'Low', 0, 0, '', 1, 1, 0, 0, 0, 0),
                 ('2', 'NA', -1, -1, '', 1, 1, 1, 1, 0, 1),
                 ('3', 'NA', -1, -1, '', -1, 0, 0, 1, -1, -1),
-                ('4', 'NA', -1, -1, '', 1, -1, 1, 1, -1, -1),
+                ('4', 'High', 1, 1, 'Quiz,Practice Exam', 1, -1, 1, 1, -1, -1),
                 ('5', 'High', 1, 1, 'Quiz,Practice Exam', 1, 101, 1, 1, 0, 1),
                 ('6', 'High', 1, 1, 'Quiz,Practice Exam', 1, 101, 1, 1, 0, 1),
                 ('67', 'High', 1, 1, 'Quiz', 1, 101, 1, 1, 0, 1),
@@ -234,12 +218,23 @@ where
         e.ccx_id = '4'
         and (
             a.observed_registered_learners != 101
+            or ifNull(a.pct_on_target, -1) != 0.04
             or a.unresolved_registered_learners != 1
+            or ifNull(a.avg_content_progress, -1) != 0.2
+            or a.content_progress_learners != 2
             or a.final_pass_rate is not null
         )
     )
+    or isNull(a.readiness_refreshed_at) != (e.ccx_id = '3')
+    or (
+        e.ccx_id != '3'
+        and a.readiness_refreshed_at != toDateTime64('2026-01-01 08:00:00', 6, 'UTC')
+    )
     or a.readiness_unavailable != e.unknown
     or coalesce(toInt64(a.total_activities), -1) != e.total
+    or a.activities_attempted_by_all_observed_learners
+    != toUInt64(e.ccx_id in ('69', '71'))
+    or a.activities_with_unknown_completion != toUInt64(e.ccx_id in ('71', '3'))
     or coalesce(toInt64(a.completed_activities), -1) != e.complete
     or coalesce(toInt64(a.remaining_activities), -1) != e.remaining
     or (
@@ -260,19 +255,24 @@ where
             or ifNull(a.weakest_practice_total_items, 0) != 20
         )
     )
-    or (e.ccx_id not in ('68', '69') and a.weakest_practice_subdomain_name is not null)
+    or (
+        e.ccx_id in ('4', '79')
+        and (
+            ifNull(a.weakest_practice_subdomain_id, '') != '2'
+            or ifNull(a.weakest_practice_subdomain_score, -1) != 0.875
+        )
+    )
+    or (e.ccx_id = '71' and ifNull(a.weakest_practice_subdomain_score, -1) != 0)
+    or (
+        e.ccx_id not in ('4', '68', '69', '71', '79')
+        and a.weakest_practice_subdomain_name is not null
+    )
     or a.weakest_practice_status != multiIf(
-        e.ccx_id in ('68', '69'),
+        e.ccx_id in ('4', '68', '69', '71', '79'),
         'ranked',
-        e.ccx_id = '71',
-        'practice_history_unverified',
         e.ccx_id in ('5', '6', '70', '80', '81'),
         'eligibility_or_item_unavailable',
-        e.ccx_id = '79',
-        'inventory_unavailable',
-        e.ccx_id = '4',
-        'roster_unverified',
         e.ccx_id = '3',
         'empty_roster',
-        'no_eligible_items'
+        'no_observed_items'
     )

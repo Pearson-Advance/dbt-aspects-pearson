@@ -8,3 +8,9 @@ sources:
           One atomic published Studio course snapshot per observation. The array
           contains every published subsection, including ungraded ones, in course
           order. An empty array records an observed publication with no subsections.
+          Each revision can also carry grading_weights and grading_weights_observed.
+          A zero flag includes historical rows from before the weight export.
+      - name: pss_ccx_visible_subsections
+        description: >-
+          A complete observed class schedule with its visible master subsection keys,
+          the exact published master revision, and the observation time in UTC.

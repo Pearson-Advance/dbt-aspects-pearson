@@ -1,10 +1,9 @@
 unit_tests:
   - name: test_pss_attempt_coverage_requires_continuous_reconciled_evidence
     model: int_pss_activity_attempt_coverage
-    given:
-      - input: ref('pss_attempt_coverage_evidence')
-        format: sql
-        rows: |
+    overrides:
+      macros:
+        pss_optional_input: |
           select ccx_id,'sub' as subsection_block_id, snapshot_id,
             concat('2025-11-02 ',start_hm,':00') as coverage_start,
             concat('2025-11-02 ',end_hm,':00') as coverage_end,
@@ -15,6 +14,7 @@ unit_tests:
             ('A','old','11:00','12:00','audit'),('A','v','11:00','12:00',''),
             ('A','v','15:00','14:00','audit'),('B','v','10:00','11:00','audit'),
             ('C','v','10:00','11:00','audit'),('D','v','10:00','11:00','audit'))
+    given:
       - input: ref('int_pss_activity_catalog')
         format: sql
         rows: |

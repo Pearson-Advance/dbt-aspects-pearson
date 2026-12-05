@@ -12,24 +12,6 @@
 
 {% macro pss_readiness_query(authorized_classes, period_start, period_end) %}
     {% set period = period_start is not none %}
-    {% set means = var("pss_readiness_mean_activity_masters", []) %}
-    {% if means is string or means is mapping or means is not sequence %}
-        {{
-            exceptions.raise_compiler_error(
-                "pss_readiness_mean_activity_masters must be a list of master course keys"
-            )
-        }}
-    {% endif %}
-    {% for master in means %}
-        {% if master is not string or not master.startswith("course-v1:") %}
-            {{
-                exceptions.raise_compiler_error(
-                    "Invalid master course key for the readiness activity mean"
-                )
-            }}
-        {% endif %}
-    {% endfor %}
-    {% set approved = tojson(means) | replace("\\", "\\\\") | replace("'", "''") %}
     with
         {% if period %}
             {{ period_start }} as window_start, {{ period_end }} as window_end,
@@ -39,7 +21,6 @@
                 assumeNotNull(c.ccx_id) as ccx_id,
                 assumeNotNull(c.institution_id) as institution_id,
                 c.master_course as master_course,
-                c.snapshot_id as snapshot_id,
                 c.inventory_status as inventory_status,
                 r.actor_id as actor_id
             from {{ ref("int_pss_class_inventory_coverage") }} as c
@@ -80,11 +61,11 @@
                 {% if period %}
                     sumIf(
                         ifNull(e.correct_items, 0),
-                        e.finished and e.observed_at < window_end
+                        e.eligible = 1 and e.finished and e.observed_at < window_end
                     ) as correct_items,
                     sumIf(
                         ifNull(e.total_items, 0),
-                        e.finished and e.observed_at < window_end
+                        e.eligible = 1 and e.finished and e.observed_at < window_end
                     ) as total_items,
                     countIf(
                         e.evidence_kind = 'sitting'
@@ -96,8 +77,8 @@
                         )
                     ) as undated_results,
                 {% else %}
-                    sum(ifNull(e.correct_items, 0)) as correct_items,
-                    sum(ifNull(e.total_items, 0)) as total_items,
+                    sumIf(ifNull(e.correct_items, 0), e.eligible = 1) as correct_items,
+                    sumIf(ifNull(e.total_items, 0), e.eligible = 1) as total_items,
                 {% endif %}
                 countIf(
                     e.evidence_kind = 'sitting'
@@ -161,16 +142,37 @@
                         maxOrNullIf(e.score_pct, e.evidence_kind = 'current_score'),
                         null
                     ) as activity_score_pct
-                {% endif %}
+                {% endif %},
+                eligible_sittings > 0
+                {% if not period %}
+                    or native_observations > 0
+                {% endif %} as used_activity
             from {{ ref("int_pss_readiness_evidence") }} as e
             {% if period %}
                 where
                     (e.institution_id, e.ccx_id)
                     in (select institution_id, ccx_id from {{ authorized_classes }})
                     and (
-                        e.evidence_kind = 'current_score'
-                        or e.started_at is null
-                        or (e.started_at >= window_start and e.started_at < window_end)
+                        (
+                            e.evidence_kind = 'current_score'
+                            and (
+                                e.observed_at is null
+                                or (
+                                    e.observed_at >= window_start
+                                    and e.observed_at < window_end
+                                )
+                            )
+                        )
+                        or (
+                            e.evidence_kind = 'sitting'
+                            and (
+                                e.started_at is null
+                                or (
+                                    e.started_at >= window_start
+                                    and e.started_at < window_end
+                                )
+                            )
+                        )
                     )
             {% endif %}
             group by
@@ -188,20 +190,18 @@
                 activity_type,
                 sum(eligible_sittings) as sitting_count,
                 sum(uncertain_sittings) as uncertain_count,
-                countIf(eligible_sittings > 0) as activity_count,
-                countIf(
-                    native_observations > 0 and eligible_sittings = 0
-                ) as unlinked_native,
+                countIf(used_activity) as activity_count,
+                {% if period %}
+                    countIf(
+                        native_observations > 0 and eligible_sittings = 0
+                    ) as unlinked_native,
+                {% endif %}
                 sumIf(
                     toDecimal256OrZero(toString(ifNull(activity_score_pct, 0)), 18),
-                    eligible_sittings > 0
+                    used_activity
                 ) as sum_score_pct,
-                uniqExactIf(
-                    activity_score_pct,
-                    eligible_sittings > 0 and activity_score_pct is not null
-                ) as distinct_scores,
                 countIf(
-                    eligible_sittings > 0 and activity_score_pct is null
+                    used_activity and activity_score_pct is null
                 ) as unscored_activities,
                 sum(correct_items) as correct_count,
                 sum(total_items) as total_count,
@@ -210,64 +210,6 @@
             from by_activity
             group by institution_id, ccx_id, actor_id, activity_type
         ),
-        verified_memberships as (
-            select distinct
-                institution_id,
-                ccx_id,
-                actor_id,
-                snapshot_id,
-                activity_type,
-                1 as covered
-            from {{ ref("int_pss_readiness_history_coverage") }}
-            where
-                {% if period %}
-                    (institution_id, ccx_id)
-                    in (select institution_id, ccx_id from {{ authorized_classes }})
-                    and (
-                        (full_history and checked_at >= window_end)
-                        or (starts_at <= window_start and ends_at >= window_end)
-                    )
-                {% else %} full_history
-                {% endif %}
-        ),
-        {% if period %}
-            current_activities as (
-                select
-                    a.institution_id as institution_id,
-                    a.ccx_id as ccx_id,
-                    a.activity_type as activity_type,
-                    a.subsection_block_id as subsection_block_id,
-                    max(
-                        ifNull(
-                            w.coverage_start <= window_start
-                            and w.coverage_end >= window_end,
-                            0
-                        )
-                    ) as covered
-                from {{ ref("int_pss_activity_catalog") }} as a
-                inner join
-                    {{ ref("int_pss_master_publication") }} as pub
-                    on a.master_course = pub.master_course
-                    and a.snapshot_id = pub.snapshot_id
-                left join
-                    {{ ref("int_pss_activity_attempt_coverage") }} as w
-                    on a.ccx_id = w.ccx_id
-                    and a.snapshot_id = w.snapshot_id
-                    and a.subsection_block_id = w.subsection_block_id
-                where
-                    a.in_latest_publish
-                    and pub.published_time <= window_start
-                    and (a.institution_id, a.ccx_id)
-                    in (select institution_id, ccx_id from {{ authorized_classes }})
-                group by
-                    a.institution_id, a.ccx_id, a.activity_type, a.subsection_block_id
-            ),
-            verified_types as (
-                select institution_id, ccx_id, activity_type, min(covered) as covered
-                from current_activities
-                group by institution_id, ccx_id, activity_type
-            ),
-        {% endif %}
         population as (
             select *, arrayJoin(['Quiz', 'Lab', 'Practice Exam']) as activity_type
             from members
@@ -283,10 +225,6 @@
                 ifNull(b.activity_count, 0) as activity_count,
                 w.weight as course_weight,
                 notEmpty(ifNull(w.activity_type, '')) as has_weight,
-                (
-                    ifNull(v.covered, 0) = 1
-                    {% if period %} or ifNull(t.covered, 0) = 1{% endif %}
-                ) as telemetry_verified,
                 ifNull(b.correct_count, 0) as correct_count,
                 ifNull(b.total_count, 0) as total_count,
                 if(
@@ -304,22 +242,22 @@
                         or window_start >= window_end,
                         'invalid_period',
                     {% endif %}
-                    p.inventory_status not in ('classified', 'no_graded_subsections'),
+                    p.inventory_status not in (
+                        'classified',
+                        'no_graded_subsections'
+                        {% if not period %}, 'partially_classified'{% endif %}
+                    ),
                     'inventory_unavailable',
                     has_weight and course_weight = 0,
-                    if(
-                        sitting_count = 0 and not telemetry_verified,
-                        'zero_weight_unverified',
-                        'zero_weight'
-                    ),
+                    'zero_weight',
                     ifNull(b.uncertain_count, 0) > 0,
                     'eligibility_unavailable',
-                    p.activity_type != 'Practice Exam'
-                    and ifNull(b.unlinked_native, 0) > 0,
-                    {% if period %} 'period_score_history_unavailable'
-                    {% else %} 'whole_attempt_unverified'
-                    {% endif %},
-                    sitting_count > 0 and not has_weight,
+                    {% if period %}
+                        p.activity_type != 'Practice Exam'
+                        and ifNull(b.unlinked_native, 0) > 0,
+                        'period_score_history_unavailable',
+                    {% endif %}
+                    activity_count > 0 and not has_weight,
                     'weight_unavailable',
                     {% if period %}
                         p.activity_type = 'Practice Exam'
@@ -335,39 +273,19 @@
                     {% if period %} 'period_score_history_unavailable'
                     {% else %} 'attempt_score_unavailable'
                     {% endif %},
-                    p.activity_type != 'Practice Exam'
-                    and ifNull(b.distinct_scores, 0) > 1
-                    and not has(
-                        JSONExtract('{{ approved }}', 'Array(String)'), p.master_course
-                    ),
-                    'activity_aggregation_unapproved',
-                    not telemetry_verified,
-                    'telemetry_unverified',
-                    sitting_count = 0,
-                    'no_eligible_attempts',
+                    activity_count = 0,
+                    {% if period %} 'no_eligible_attempts',
+                    {% else %} 'no_observed_activity',
+                    {% endif %}
                     'contributed'
                 ) as contribution_status
             from population as p
             left join
                 by_type as b using (institution_id, ccx_id, actor_id, activity_type)
             left join
-                verified_memberships as v
-                on p.institution_id = v.institution_id
-                and p.ccx_id = v.ccx_id
-                and p.actor_id = v.actor_id
-                and p.snapshot_id = v.snapshot_id
-                and p.activity_type = v.activity_type
-            {% if period %}
-                left join
-                    verified_types as t
-                    on p.institution_id = t.institution_id
-                    and p.ccx_id = t.ccx_id
-                    and p.activity_type = t.activity_type
-            {% endif %}
-            left join
                 {{ ref("int_pss_grading_policy") }} as w
                 on p.master_course = w.master_course
                 and p.activity_type = w.activity_type
         )
-        {{ pss_readiness_fold("contributions") }}
+        {{ pss_readiness_fold("contributions", current_snapshot=not period) }}
 {% endmacro %}

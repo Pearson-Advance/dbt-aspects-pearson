@@ -10,7 +10,14 @@ with
                 master_course = 'partial',
                 null,
                 toUInt64(multiIf(ccx_id = 'A', 1, ccx_id = 'B', 4, ccx_id = 'D', 1, 0))
-            ) as registered_learners
+            ) as registered_learners,
+            if(
+                ccx_id = 'C',
+                null,
+                toDateTime64('2026-11-19 08:00:00', 6, 'UTC') + toIntervalHour(
+                    multiIf(ccx_id = 'A', 1, ccx_id in ('private', 'ended'), -5, 0)
+                )
+            ) as readiness_refreshed_at
         from
         values
             (
@@ -26,7 +33,8 @@ with
             )
     ),
     membership_fixture as (
-        select *
+        select
+            *, toDateTime64('2026-11-19 12:00:00', 6, 'UTC') as readiness_refreshed_at
         from
         values
             (
@@ -80,6 +88,7 @@ where
             and classes_with_unavailable_dates = 1
             and classes_requiring_attention = 1
             and registered_learners = 4
+            and readiness_refreshed_at = toDateTime64('2026-11-19 08:00:00', 6, 'UTC')
             and readiness_available = 2
             and readiness_unavailable = 2
             and learners_with_missing_readiness = 1
@@ -97,6 +106,7 @@ where
             master_course = 'empty'
             and active_classes = 1
             and registered_learners = 0
+            and readiness_refreshed_at is null
             and final_pass_rate is null
             and pct_on_target is null
     )
@@ -119,7 +129,8 @@ where
             and registered_learners is null
             and observed_registered_learners = 1
             and classes_with_unverified_rosters = 1
-            and pct_on_target is null
+            and readiness_available = 1
+            and pct_on_target = 1
             and final_pass_rate is null
             and final_passed_learners = 1
     )

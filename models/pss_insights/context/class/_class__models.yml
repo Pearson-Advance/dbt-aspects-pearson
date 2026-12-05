@@ -19,6 +19,12 @@ models:
         description: Reason a calendar-date interval is unavailable, or available.
       - name: overview_dumped_at
         description: Sink timestamp of the selected CourseOverview export.
+      - name: current_lms_pass_mark_pct
+        description: >-
+          Current course passing minimum exported by the LMS for this CCX, on a
+          0–100 scale. Missing, zero, invalid, or conflicting values on the
+          latest course revision remain NULL. Earlier attempts have their own
+          grading context.
 
   - name: int_pss_class_context
     description: >

@@ -121,7 +121,13 @@ select
     if(c.scope_rule = 'empty', 0, i.published_unit_count) as published_unit_count,
     ifNull(v.observed_visited_units, 0) as observed_visited_unit_count,
     if(
-        cov.navigation_complete = 1 and published_unit_count > 0,
+        published_unit_count > 0
+        and (
+            -- Only a registered learner's visit to a current unit establishes
+            -- navigation evidence for this CCX.
+            max(observed_visited_unit_count) over (partition by r.ccx_id) > 0
+            or cov.navigation_complete = 1
+        ),
         observed_visited_unit_count,
         null
     ) as visited_unit_count,

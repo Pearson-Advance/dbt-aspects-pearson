@@ -228,25 +228,6 @@ def configure_readiness(f):
         ],
     )
     f.insert(
-        "reporting.pss_readiness_history_coverage",
-        [
-            dict(
-                institution_id="1",
-                ccx_id=ccx,
-                actor_id=actor,
-                snapshot_id=SNAPSHOT,
-                activity_type=t,
-                coverage_start="",
-                coverage_end="",
-                verified_at="2026-11-21 00:00:00",
-                valid_until="2099-01-01 00:00:00",
-                evidence_ref="synthetic-reconciliation",
-            )
-            for ccx, actor in [(CLASS_A, ACTOR), (CLASS_B, ACTOR), (CLASS_A, OTHER)]
-            for t in TYPES
-        ],
-    )
-    f.insert(
         "reporting.pss_attempt_coverage_evidence",
         [
             dict(

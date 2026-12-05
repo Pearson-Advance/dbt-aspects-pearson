@@ -30,13 +30,13 @@ with
         from
         values
             (
-                'institution_id String, ccx_id String, master_course String, activity_type String, delivery_complete Nullable(UInt8)',
-                ('I', 'A', 'M', 'Quiz', 1),
-                ('I', 'A', 'M', 'Quiz', 1),
-                ('I', 'A', 'M', 'Quiz', 0),
-                ('I', 'A', 'M', 'Final Exam', null),
-                ('I', 'B', 'M', 'Quiz', 1),
-                ('other', 'X', 'M', 'Lab', 1)
+                'institution_id String, ccx_id String, master_course String, activity_type String, delivery_complete Nullable(UInt8), all_observed_learners_attempted Nullable(UInt8)',
+                ('I', 'A', 'M', 'Quiz', 1, 1),
+                ('I', 'A', 'M', 'Quiz', 1, 1),
+                ('I', 'A', 'M', 'Quiz', 0, 0),
+                ('I', 'A', 'M', 'Final Exam', null, 1),
+                ('I', 'B', 'M', 'Quiz', 1, 1),
+                ('other', 'X', 'M', 'Lab', 1, 1)
             )
     ),
     actual as ({{ pss_delivery_type_counts("access_scope", "classes", "delivery") }})
@@ -53,6 +53,8 @@ having
             countIf(
                 activity_type = 'Quiz'
                 and total_activities = 3
+                and activities_with_unknown_completion = 0
+                and activities_attempted_by_all_observed_learners = 2
                 and completed_activities = 2
                 and remaining_activities = 1
             )
@@ -65,6 +67,8 @@ having
             != 2
             or countIf(
                 activity_type = 'Final Exam'
+                and activities_attempted_by_all_observed_learners = 1
+                and activities_with_unknown_completion = 1
                 and total_activities = 1
                 and remaining_activities is null
             )

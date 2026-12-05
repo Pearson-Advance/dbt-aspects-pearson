@@ -28,6 +28,20 @@ def block(kind, key):
 
 
 class Fixture:
+    # These replays exercise legacy operator overrides alongside the default native inputs.
+    legacy_inputs = {
+        "pss_enable_legacy_seeds": True,
+        "pss_assignment_type_mapping_model": "pss_assignment_type_mapping",
+        "pss_grading_policy_model": "pss_grading_policy",
+        "pss_class_applicability_model": "pss_curriculum_applicability",
+        "pss_measureup_attempt_rules_model": "pss_measureup_attempt_rules",
+        "pss_measureup_score_units_model": "pss_measureup_score_units",
+        "pss_attempt_coverage_evidence_model": "pss_attempt_coverage_evidence",
+        "pss_readiness_history_coverage_model": "pss_readiness_history_coverage",
+        "pss_class_coverage_model": "pss_reporting_class_coverage_evidence",
+        "pss_activity_coverage_model": "pss_activity_history_coverage",
+    }
+
     def __init__(self, port, scratch):
         self.url = f"http://127.0.0.1:{port}/"
         self.scratch = scratch
@@ -54,9 +68,9 @@ class Fixture:
             pass
 
     def dbt(self, command, *flags, configured=False):
-        variables = (
-            {"pss_quiz_taxonomies_by_master": {MASTER: [30]}} if configured else {}
-        )
+        variables = self.legacy_inputs.copy()
+        if configured:
+            variables["pss_quiz_taxonomies_by_master"] = {MASTER: [30]}
         subprocess.run(
             [
                 "dbt",

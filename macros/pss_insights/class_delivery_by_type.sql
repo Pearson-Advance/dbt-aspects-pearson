@@ -59,7 +59,8 @@
                 d.activity_type as activity_type,
                 count() as listed,
                 count(d.delivery_complete) as evaluated,
-                countIf(d.delivery_complete = 1) as completed
+                countIf(d.delivery_complete = 1) as completed,
+                countIf(d.all_observed_learners_attempted = 1) as observed_completed
             from {{ delivery }} as d
             where
                 (d.institution_id, d.ccx_id)
@@ -83,6 +84,11 @@
                     known_activities,
                     null
                 ) as total_activities,
+                coalesce(
+                    d.observed_completed, 0
+                ) as activities_attempted_by_all_observed_learners,
+                coalesce(d.listed, 0)
+                - coalesce(d.evaluated, 0) as activities_with_unknown_completion,
                 {{
                     pss_completed_activities(
                         "c.registered_learners",

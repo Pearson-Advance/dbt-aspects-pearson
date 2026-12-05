@@ -128,19 +128,21 @@ unit_tests:
           ('E', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 'class_scope_unavailable', 1, NULL),
           ('F', 1, 1, 0, 0, 0, 0, 0, 1, 1, 0, 0, 'resolved', 1, 1))
 
-  - name: pss_unreconciled_extract_has_no_registered_denominator
+  - name: pss_default_roster_exposes_observed_counts_and_withholds_unverified_denominator
     model: int_pss_roster_coverage
     overrides:
-      vars: {pss_roster_reconciled_until_utc: '2000-01-01 00:00:00'}
+      vars: {pss_roster_reconciled_until_utc: ''}
     given:
       - input: ref('int_pss_class_context')
         format: sql
-        rows: "select 'A' as ccx_id, '10' as institution_ccx_id, '1' as institution_id"
+        rows: |
+          select * from values('ccx_id String, institution_ccx_id String, institution_id String',
+            ('A','10','1'), ('B','20','1'))
       - input: ref('int_pss_roster_evidence')
         format: sql
         rows: |
-          select 'A' as ccx_id, '1' as lms_user_id, 'resolved' as identity_status,
-                 toUInt8(1) as is_registered, ['Active'] as enrollment_states where 0
+          select 'B' as ccx_id, '1' as lms_user_id, 'resolved' as identity_status,
+                 toUInt8(1) as is_registered, ['Active'] as enrollment_states
     expect:
       format: sql
       rows: |
@@ -153,4 +155,5 @@ unit_tests:
            learners_with_inactive_state UInt64, learners_with_expired_state UInt64,
            roster_status String, source_reconciled UInt8,
            registered_actor_denominator Nullable(UInt64)',
-          ('A', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 'empty', 0, NULL))
+          ('A', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 'empty', 0, NULL),
+          ('B', 1, 1, 0, 0, 0, 0, 0, 1, 1, 0, 0, 'resolved', 0, NULL))

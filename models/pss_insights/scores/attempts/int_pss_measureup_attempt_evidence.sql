@@ -68,6 +68,8 @@ select
     nullIf(c.snapshot_id, '') as catalog_snapshot_id,
     c.in_latest_publish as activity_in_latest_publish,
     t.source_id as catalog_test_id,
+    notEmpty(ifNull(l.launch_product_id, ''))
+    and l.launch_product_id = t.product_id as version_product_matches,
     t.exam_last_updated as exam_last_updated,
     t.cut_score as raw_cut_score,
     ifNull(history.conflict, 0) as version_conflict,

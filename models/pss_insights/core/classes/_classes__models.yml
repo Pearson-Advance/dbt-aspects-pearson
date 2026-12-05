@@ -41,8 +41,9 @@ models:
 
   - name: int_pss_master_course_scope
     description: >
-      One row per master course with at least one in-scope class. The PSS
-      models only cover these courses.
+      Technical scope for the published inventory. Includes licensed-mode masters
+      from their first Studio publication and existing masters linked through an
+      in-scope class. Instructor reports use the authorized institution and CCX.
     columns:
       - name: master_course
         data_tests:
