@@ -21,8 +21,8 @@ unit_tests:
         rows: |
           select * from values(
             'ccx_id String, actor_id String, activity_type Nullable(String), provider String, score_pct Nullable(Float64), is_passed Nullable(Bool), cut_score Nullable(Float64), is_qualifying_final Nullable(Bool), is_eligible_practice Bool',
-            ('N','1','Final Exam','native',80,NULL,NULL,true,false),
-            ('N','1','Final Exam','native',75,NULL,NULL,true,false),
+            ('N','1','Final Exam','native',NULL,NULL,NULL,true,false),
+            ('N','1','Final Exam','native',NULL,NULL,NULL,true,false),
             ('N','1','Final Exam','native',100,NULL,NULL,false,false),
             ('N','1','Practice Exam','measureup',50,false,90,false,true),
             ('N','1','Practice Exam','measureup',100,true,90,false,false),
@@ -31,7 +31,7 @@ unit_tests:
             ('M','3','Final Exam','measureup',75,false,80,true,false),
             ('M','4','Final Exam','measureup',50,true,NULL,true,false),
             ('M','5','Final Exam','measureup',75,NULL,75,true,false),
-            ('U','6','Final Exam','native',100,NULL,NULL,true,false),
+            ('U','6','Final Exam','native',NULL,NULL,NULL,true,false),
             ('M','7',NULL,'measureup',80,NULL,75,NULL,false),
             ('M','7','Final Exam','measureup',null,NULL,75,NULL,false)
           )
@@ -40,21 +40,61 @@ unit_tests:
       rows: |
         select * from values(
           'ccx_id String, actor_id String, qualifying_final_attempts UInt64, passed_final_attempts UInt64, final_unresolved_attempts UInt64, final_eligibility_unknown_attempts UInt64, final_score_sum Decimal256(20), final_score_count UInt64, practice_score_sum Decimal256(20), practice_score_count UInt64',
-          ('N','1',2,1,0,0,1.55,2,0.5,1),
+          ('N','1',2,0,2,0,0,0,0.5,1),
           ('M','2',2,1,1,0,1.5,2,0,0), ('M','3',1,0,0,0,0.75,1,0,0),
           ('M','4',1,0,1,0,0.5,1,0,0), ('M','5',1,1,0,0,0.75,1,0,0),
-          ('U','6',1,0,1,0,1,1,0,0), ('M','7',0,0,0,2,0,0,0,0)
+          ('U','6',1,0,1,0,0,0,0,0), ('M','7',0,0,0,2,0,0,0,0)
         )
+
+  - name: test_pss_default_final_uses_only_native_submissions_for_participation
+    model: int_pss_learner_attempt_summary
+    config: *test_config
+    given:
+      - input: ref('int_pss_class_scope')
+        format: sql
+        rows: |
+          select id as ccx_id, id as master_course
+          from values('id String', 'native-mark', 'no-mark', 'no-policy')
+      - input: ref('int_pss_grading_policy')
+        format: sql
+        rows: |
+          select 'Final Exam' as activity_type, *
+          from values('master_course String, final_exam_pass_rule Nullable(String), final_exam_pass_mark Nullable(Float64)',
+            ('native-mark','native_pass_mark',99), ('no-mark',NULL,NULL))
+      - input: ref('rpt_pss_activity_attempts')
+        format: sql
+        rows: |
+          select * from values('ccx_id String, actor_id String, activity_type Nullable(String), provider String, score_pct Nullable(Float64), cut_score Nullable(Float64), is_passed Nullable(Bool), is_qualifying_final Nullable(Bool), is_eligible_practice Bool',
+            ('native-mark','retake','Final Exam','native',NULL,NULL,NULL,true,false),
+            ('native-mark','retake','Final Exam','native',NULL,NULL,NULL,true,false),
+            ('native-mark','retake','Final Exam','measureup',100,70,true,true,false),
+            ('native-mark','retake',NULL,'measureup',NULL,NULL,NULL,NULL,false),
+            ('no-mark','learner','Final Exam','native',NULL,NULL,NULL,true,false),
+            ('no-policy','practice-only','Practice Exam','measureup',60,75,false,false,true),
+            ('no-policy','practice-only','Final Exam','measureup',90,70,true,true,false),
+            ('no-policy','practice-only','Final Exam','measureup',NULL,NULL,NULL,NULL,false))
+    expect:
+      format: sql
+      rows: |
+        select * from values(
+          'ccx_id String, actor_id String, qualifying_final_attempts UInt64, passed_final_attempts UInt64, final_unresolved_attempts UInt64, final_eligibility_unknown_attempts UInt64, final_score_sum Decimal256(20), final_score_count UInt64, practice_score_sum Decimal256(20), practice_score_count UInt64',
+          ('native-mark','retake',2,0,2,0,0,0,0,0),
+          ('no-mark','learner',1,0,1,0,0,0,0,0),
+          ('no-policy','practice-only',0,0,0,0,0,0,'0.6',1))
 
   - name: test_pss_visited_published_units
     model: int_pss_learner_navigation
+    description: >-
+      Count distinct current units as of the refresh. Unmatched visits, other classes
+      and nonmembers cannot establish navigation evidence. Preserve a confirmed empty
+      feed and an unavailable unit inventory separately.
     config: *test_config
     given:
       - input: ref('int_pss_class_scope')
         format: sql
         rows: |
           select concat('ccx-v1:O+C+R+ccx@',id) as ccx_id, 'course-v1:O+C+R' as master_course, id as ccx_number
-          from values('id String', '1', '2','3','4')
+          from values('id String','1','2','3','4','5','6')
       - input: ref('int_pss_master_publication')
         format: sql
         rows: |
@@ -63,18 +103,19 @@ unit_tests:
         format: sql
         rows: |
           select concat('ccx-v1:O+C+R+ccx@',id) as ccx_id, 'course-v1:O+C+R' as master_course, 'v' as snapshot_id,
-            multiIf(id='3','include_subsection',id='4','empty','inherit_master') as scope_rule,
+            multiIf(id in ('3','5'),'include_subsection',id='4','empty','inherit_master') as scope_rule,
             ['block-v1:O+C+R+type@sequential+block@v'] as allowed_subsections
-          from values('id String','1','2','3','4')
+          from values('id String','1','2','3','4','5')
       - input: ref('int_pss_reporting_roster')
         format: sql
         rows: |
           select concat('ccx-v1:O+C+R+ccx@',id) as ccx_id, actor_id
-          from values('id String, actor_id String', ('1','a'), ('1','b'), ('2','a'),('3','a'),('4','a'))
+          from values('id String, actor_id String', ('1','a'), ('1','b'), ('2','a'),('3','a'),('4','a'),('5','a'),('6','a'))
       - input: ref('int_pss_reporting_class_coverage')
         format: sql
         rows: |
-          select 'ccx-v1:O+C+R+ccx@1' as ccx_id, true as navigation_complete
+          select concat('ccx-v1:O+C+R+ccx@',id) as ccx_id, true as navigation_complete
+          from values('id String','3','6')
       - input: ref('dim_course_blocks')
         format: sql
         rows: |
@@ -86,19 +127,24 @@ unit_tests:
       - input: ref('fact_learner_page_visits')
         format: sql
         rows: |
-          select concat('ccx-v1:O+C+R+ccx@',class_id) as course_key, 'a' as actor_id, block_id
-          from values('class_id String, block_id String',
-            ('1','ccx-block-v1:O+C+R+ccx@1+type@vertical+block@u'),
-            ('1','block-v1:O+C+R+type@vertical+block@u'),
-            ('1','block-v1:O+C+R+type@vertical+block@deleted'),
-            ('2','ccx-block-v1:O+C+R+ccx@1+type@vertical+block@v'))
+          select concat('ccx-v1:O+C+R+ccx@',class_id) as course_key, actor_id, block_id
+          from values('class_id String, actor_id String, block_id String',
+            ('1','a','ccx-block-v1:O+C+R+ccx@1+type@vertical+block@u'),
+            ('1','a','block-v1:O+C+R+type@vertical+block@u'),
+            ('1','a','block-v1:O+C+R+type@vertical+block@deleted'),
+            ('2','a','ccx-block-v1:O+C+R+ccx@1+type@vertical+block@v'),
+            ('2','not-registered','ccx-block-v1:O+C+R+ccx@2+type@vertical+block@u'),
+            ('5','a','block-v1:O+C+R+type@vertical+block@u'),
+            ('5','a','ccx-block-v1:O+C+R+ccx@5+type@vertical+block@v'),
+            ('6','a','block-v1:O+C+R+type@vertical+block@u'))
     expect:
       format: sql
       rows: |
-        select concat('ccx-v1:O+C+R+ccx@',id) as ccx_id, actor_id,multiIf(id='1',2,id='4',0,1) as published_unit_count,
+        select concat('ccx-v1:O+C+R+ccx@',id) as ccx_id, actor_id,multiIf(id='6',NULL,id='1',2,id='4',0,1) as published_unit_count,
                observed_visited_unit_count, visited_unit_count, content_progress
         from values('id String, actor_id String, observed_visited_unit_count UInt64, visited_unit_count Nullable(UInt64), content_progress Nullable(Float64)',
-            ('1','a',1,1,0.5), ('1','b',0,0,0), ('2','a',0,NULL,NULL),('3','a',0,NULL,NULL),('4','a',0,NULL,NULL))
+            ('1','a',1,1,0.5), ('1','b',0,0,0), ('2','a',0,NULL,NULL),('3','a',0,0,0),
+            ('4','a',0,NULL,NULL), ('5','a',1,1,1), ('6','a',0,NULL,NULL))
 
   - name: test_pss_progress_distinguishes_no_attempts_unknown_and_retakes
     model: rpt_pss_learner_progress
@@ -135,10 +181,10 @@ unit_tests:
       - input: ref('rpt_pss_learner_readiness_current')
         format: sql
         rows: |
-          select 'N' as ccx_id, 'i' as institution_id, * from values(
+          select 'N' as ccx_id, 'i' as institution_id, toDateTime64('2026-11-19 08:00:00', 6, 'UTC') as readiness_refreshed_at, * from values(
             'actor_id String, readiness_score Nullable(Float64), readiness_status Nullable(String), readiness_unavailable_reason Nullable(String)',
             ('retake',0.7,'On Target',NULL), ('unknown',NULL,NULL,'no_weights'))
-          union all select 'N','another-institution','retake',0.2,'At Risk',null
+          union all select 'N','another-institution',toDateTime64('2026-11-19 12:00:00', 6, 'UTC'),'retake',0.2,'At Risk',null
       - input: ref('int_pss_learner_navigation')
         format: sql
         rows: |
@@ -149,7 +195,9 @@ unit_tests:
     expect:
       format: sql
       rows: |
-        select 'i' as institution_id, 'm' as master_course, * from values(
+        select 'i' as institution_id, 'm' as master_course,
+          if(ccx_id = 'N' and actor_id in ('retake', 'unknown'), toDateTime64('2026-11-19 08:00:00', 6, 'UTC'), null) as readiness_refreshed_at,
+          * from values(
           'ccx_id String, actor_id String, course_grade Nullable(Float64), published_unit_count Nullable(UInt64), observed_visited_unit_count UInt64, visited_unit_count Nullable(UInt64), content_progress Nullable(Float64), readiness_score Nullable(Float64), readiness_status Nullable(String), readiness_unavailable_reason Nullable(String), quiz_score_sum Decimal256(20), quiz_score_count UInt64, lab_score_sum Decimal256(20), lab_score_count UInt64, practice_score_sum Decimal256(20), practice_score_count UInt64, final_score_sum Decimal256(20), final_score_count UInt64, qualifying_final_attempts UInt64, final_unresolved_attempts UInt64, final_eligibility_unknown_attempts UInt64, final_history_complete Bool, final_attempted Nullable(UInt8), final_passed Nullable(UInt8)',
           ('N','retake',0,2,1,1,0.5,0.7,'On Target',NULL,0,1,0.5,1,0.5,1,1.5,3,3,1,0,false,1,1),
           ('N','unknown',NULL,2,0,0,0,NULL,NULL,'no_weights',0,0,0,0,0,0,0,0,1,1,0,true,1,NULL),

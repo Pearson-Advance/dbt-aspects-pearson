@@ -8,3 +8,19 @@ sources:
           One atomic published Studio course snapshot per observation. The array
           contains every published subsection, including ungraded ones, in course
           order. An empty array records an observed publication with no subsections.
+          Each revision can also carry grading_weights and grading_weights_observed.
+          A zero flag includes historical rows from before the weight export.
+      - name: pss_ccx_visible_subsections
+        description: >-
+          A complete observed class schedule with its visible master subsection keys,
+          the exact published master revision, and the observation time in UTC.
+      - name: pss_class_reconciliation
+        description: >-
+          Hourly scoped roster and attempt inventory read from the LMS in one class
+          observation. A listed provider subsection with an empty attempt array has
+          zero source candidates. An omitted provider subsection has unknown coverage.
+      - name: pss_learner_subsection_completion
+        description: >-
+          Open edX subsection completion for a learner in a licensed CCX at a
+          published master revision. Each observation lists the subsections seen
+          by that learner and the subset Open edX marked complete.

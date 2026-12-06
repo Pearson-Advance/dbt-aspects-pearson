@@ -57,9 +57,22 @@ with
             coalesce(
                 nullIf(n.source_result_id, ''), k.source_result_id
             ) as source_result_id,
-            coalesce(
-                nullIf(k.problem_block_id, ''), n.problem_block_id
+            concat(
+                'block-v1:', substring(c.master_course, 11), '+type@problem+block@'
+            ) as master_problem_prefix,
+            replaceOne(
+                n.source_problem_usage_key,
+                concat('ccx-block-v1:', substring(c.ccx_id, 8), '+type@problem+block@'),
+                master_problem_prefix
+            ) as source_problem,
+            multiIf(
+                empty(ifNull(n.source_result_id, '')),
+                nullIf(k.problem_block_id, ''),
+                startsWith(source_problem, master_problem_prefix),
+                source_problem,
+                null
             ) as problem_block_id,
+            n.current_activity_type as current_activity_type,
             n.earned_points as earned_points,
             n.possible_points as possible_points,
             n.statement_at as statement_at,
@@ -119,7 +132,6 @@ with
             and h.master_course = c.master_course
             and h.subsection_block_id = k.subsection_block_id
             and h.snapshot_id = k.snapshot_id
-        where n.current_activity_type = 'Quiz' or notEmpty(k.source_result_id)
     ),
     captures as (
         select master_course, observed_at, capture_id, capture_status
@@ -140,6 +152,27 @@ select
     e.attempted_at as attempted_at,
     e.statement_at as statement_at,
     e.snapshot_id as snapshot_id,
+    -- The response is a source observation even when no whole sitting exists.
+    if(
+        e.actor_id is not null
+        and e.statement_at is not null
+        and d.capture_status = 'observed'
+        and notEmpty(ifNull(m.subsection_block_id, ''))
+        and notEmpty(ifNull(h.snapshot_id, ''))
+        and h.activity_type = 'Quiz'
+        and (h.valid_until is null or e.statement_at < h.valid_until),
+        m.subsection_block_id,
+        null
+    ) as response_quiz_block_id,
+    if(
+        response_quiz_block_id is null, null, h.snapshot_id
+    ) as response_quiz_snapshot_id,
+    if(response_quiz_block_id is null, [], m.source_tags) as source_tags,
+    if(
+        response_quiz_block_id is null,
+        'quiz_at_response_unverified',
+        m.source_tags_status
+    ) as source_tags_status,
     if(e.statement_at is not null, d.capture_id, null) as tag_capture_id,
     if(
         e.statement_at is not null and notEmpty(d.capture_status), d.observed_at, null
@@ -210,6 +243,11 @@ asof left join
     {{ ref("int_pss_activity_type_history") }} as h
     on e.ccx_id = h.ccx_id
     and e.master_course = h.master_course
-    and e.subsection_block_id = h.subsection_block_id
+    and coalesce(nullIf(m.subsection_block_id, ''), e.subsection_block_id)
+    = h.subsection_block_id
     and e.response_cutoff >= h.valid_from
+where
+    e.current_activity_type = 'Quiz'
+    or notEmpty(e.claimed_attempt_key)
+    or response_quiz_block_id is not null
     settings join_use_nulls = 0

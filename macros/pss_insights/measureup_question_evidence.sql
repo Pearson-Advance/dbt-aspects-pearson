@@ -114,3 +114,7 @@
         ) as source_result_count
     from evidence
 {% endmacro %}
+
+{% macro pss_measureup_question_status(column) -%}
+    lowerUTF8(trimBoth(ifNull({{ column }}, '')))
+{%- endmacro %}

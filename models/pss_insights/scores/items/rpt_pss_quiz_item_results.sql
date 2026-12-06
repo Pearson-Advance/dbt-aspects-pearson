@@ -4,6 +4,7 @@
 -- different Django result PKs for one item in one sitting. Keep the item at
 -- its reporting grain and withhold the disputed result until the within-attempt
 -- item result selection is decided.
+with {{ pss_measureup_question_status("provider_status") }} as question_status
 select
     institution_id,
     ccx_id,
@@ -45,7 +46,9 @@ select
     multiIf(
         source_result_count > 1,
         'within_attempt_selection_unapproved',
-        source_score is null and lowerUTF8(ifNull(provider_status, '')) = 'unanswered',
+        question_status not in ('pass', 'fail', 'unanswered'),
+        'unsupported_question_status',
+        source_score is null and question_status = 'unanswered',
         'unanswered',
         source_score is null,
         'score_missing',

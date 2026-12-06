@@ -11,9 +11,7 @@ with
             snapshot_id,
             subsections
         from {{ source("pss_event_sink", "pss_subsection_assignment_types") }}
-        where
-            course_key
-            in (select master_course from {{ ref("int_pss_master_course_scope") }})
+        where startsWith(course_key, 'course-v1:')
     ),
     versions as (
         select

@@ -1,0 +1,42 @@
+version: 2
+unit_tests:
+  - name: test_pss_class_reconciliation_requires_fresh_exact_roster
+    model: int_pss_class_reconciliation
+    overrides:
+      macros:
+        pss_snapshot_time: "toDateTime64('2026-01-01 12:00:00.123456', 6, 'UTC')"
+    given:
+      - input: source('pss_event_sink','pss_class_reconciliation')
+        format: sql
+        rows: |
+          select *, 'pub' as snapshot_id, 'mapping' as institution_ccx_id,
+                 toDateTime64('2026-01-01 12:00:00.123456', 6, 'UTC') + toIntervalMinute(offset_minutes) as observed_at,
+                 cast([], 'Array(Tuple(String,String,Array(Tuple(String,String)),Array(String)))') as activities
+          from values('ccx_id String, institution_id String, roster Array(Tuple(String,String,String)), offset_minutes Int32',
+            ('valid','org',[('10','1','actor')],-20), ('valid','org',[('10','1','actor')],-20),
+            ('empty','org',[],-20), ('other-user','org',[('10','2','actor')],-20),
+            ('other-actor','org',[('10','1','different')],-20),
+            ('other-pk','org',[('11','1','actor')],-20),
+            ('no-actor','org',[('10','1','')],-20),
+            ('prior','org',[('10','1','actor')],-30), ('prior','org',[],-10),
+            ('tied','org',[('10','1','actor')],-10), ('tied','org',[],-10),
+            ('stale','org',[('10','1','actor')],-121), ('future','org',[('10','1','actor')],1),
+            ('wrong-org','other',[('10','1','actor')],-20))
+      - input: ref('int_pss_roster_evidence')
+        format: sql
+        rows: |
+          select arrayJoin(['valid','other-user','other-actor','other-pk','no-actor','prior','tied','stale','future','wrong-org']) as ccx_id,
+            ['licensed_enrollment:10'] as source_enrollment_keys, '1' as lms_user_id,
+            if(ccx_id='no-actor','', 'actor') as actor_id, true as is_registered
+      - input: ref('int_pss_class_context')
+        format: sql
+        rows: |
+          select arrayJoin(['valid','empty','other-user','other-actor','other-pk','no-actor','prior','tied','stale','future','wrong-org','never']) as ccx_id,
+            'org' as institution_id, 'mapping' as institution_ccx_id, 'in_scope' as class_scope_status
+    expect:
+      format: sql
+      rows: |
+        select arrayJoin(['valid','empty','other-user','other-actor','other-pk','no-actor','prior','tied','future','wrong-org']) as ccx_id,
+          'org' as institution_id, ccx_id in ('valid','empty') as roster_matches, if(roster_matches,'pub','') as snapshot_id,
+          toDateTime64('2026-01-01 12:00:00.123456', 6, 'UTC') + toIntervalMinute(multiIf(ccx_id='future',1,ccx_id in ('prior','tied'),-10,-20)) as observed_at,
+          cast([], 'Array(Tuple(String,String,Array(Tuple(String,String)),Array(String)))') as activities

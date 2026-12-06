@@ -90,7 +90,7 @@ unit_tests:
         format: sql
         rows: |
           select course_key, course_start, course_end, modified, modified as time_last_dumped,
-            toUUID('11111111-1111-1111-1111-111111111111') as dump_id
+            toUUID('11111111-1111-1111-1111-111111111111') as dump_id, '{}' as course_data_json
           from values('course_key String, course_start String, course_end String, modified String',
             ('course-v1:A+B+C', '2026-01-01', '2026-12-31', '2026-11-08'),
             ('ccx-v1:A+B+C+ccx@1', '2026-11-08', '2026-11-13', '2026-11-01'),
@@ -103,7 +103,7 @@ unit_tests:
           )
           union all
           select course_key, course_start, '2026-11-30', modified, dumped,
-            toUUID('22222222-2222-2222-2222-222222222222')
+            toUUID('22222222-2222-2222-2222-222222222222'), '{}'
           from values('course_key String, course_start String, modified String, dumped String',
             ('ccx-v1:A+B+C+ccx@5','2026-11-10','2026-11-08T23:30:00-02:00','2026-11-09T02:00:00Z'),
             ('ccx-v1:A+B+C+ccx@5','2026-11-06','2026-11-09T00:30:00Z','2026-11-10T02:00:00Z'),
@@ -115,7 +115,8 @@ unit_tests:
     expect:
       format: sql
       rows: |
-        select *, multiIf(endsWith(ccx_id, '@5'), '2026-11-09T02:00:00Z', endsWith(ccx_id, '@7'), '', '2026-11-08') as overview_dumped_at
+        select *, multiIf(endsWith(ccx_id, '@5'), '2026-11-09T02:00:00Z', endsWith(ccx_id, '@7'), '', '2026-11-08') as overview_dumped_at,
+          cast(null as Nullable(Float64)) as current_lms_pass_mark_pct
         from values('ccx_id String, class_date_status String, class_start Nullable(Date), class_end Nullable(Date)',
           ('ccx-v1:A+B+C+ccx@1', 'available', '2026-11-10', '2026-11-12'),
           ('ccx-v1:A+B+C+ccx@2', 'missing_end', '2026-11-10', NULL),
@@ -124,4 +125,42 @@ unit_tests:
           ('ccx-v1:A+B+C+ccx@5', 'available', '2026-11-10', '2026-11-30'),
           ('ccx-v1:A+B+C+ccx@6', 'unorderable_overview', NULL, NULL),
           ('ccx-v1:A+B+C+ccx@7', 'unorderable_overview', NULL, NULL)
+        )
+
+  - name: test_pss_ccx_overview_uses_current_class_pass_mark
+    model: int_pss_ccx_overview_dates
+    given:
+      - input: source('event_sink', 'course_overviews')
+        format: sql
+        rows: |
+          select *, '2026-01-01' as course_start, '2026-12-31' as course_end,
+            toUUID('11111111-1111-1111-1111-111111111111') as dump_id
+          from values('course_key String, modified String, time_last_dumped String, course_data_json String',
+            ('course-v1:A+B+C','2026-10-01','2026-10-01','{"lowest_passing_grade":0.9}'),
+            ('ccx-v1:A+B+C+ccx@1','2026-10-01','2026-10-01','{"lowest_passing_grade":0.7}'),
+            ('ccx-v1:A+B+C+ccx@1','2026-11-01','2026-11-01','{"lowest_passing_grade":0.58}'),
+            ('ccx-v1:A+B+C+ccx@1','2026-11-01','2026-11-04','{"lowest_passing_grade":0.58}'),
+            ('ccx-v1:A+B+C+ccx@2','2026-10-01','2026-10-01','{"lowest_passing_grade":0.7}'),
+            ('ccx-v1:A+B+C+ccx@2','2026-11-01','2026-11-01','{}'),
+            ('ccx-v1:A+B+C+ccx@3','2026-10-01','2026-10-01','{"lowest_passing_grade":0}'),
+            ('ccx-v1:A+B+C+ccx@4','2026-10-01','2026-10-01','{"lowest_passing_grade":"0.7"}'),
+            ('ccx-v1:A+B+C+ccx@5','2026-10-01','2026-10-01','{"lowest_passing_grade":1.1}'),
+            ('ccx-v1:A+B+C+ccx@6','2026-10-01','2026-10-01','{"lowest_passing_grade":0.6}'),
+            ('ccx-v1:A+B+C+ccx@6','2026-10-01','2026-10-02','{"lowest_passing_grade":0.7}'),
+            ('ccx-v1:A+B+C+ccx@7','2026-10-01','2026-10-01','{"lowest_passing_grade":1}'),
+            ('ccx-v1:A+B+C+ccx@8','invalid','2026-10-01','{"lowest_passing_grade":0.7}'),
+            ('ccx-v1:A+B+C+ccx@9','2026-10-01','2026-10-01','bad JSON')
+          )
+    expect:
+      format: sql
+      rows: |
+        select concat('ccx-v1:A+B+C+ccx@', suffix) as ccx_id, current_lms_pass_mark_pct,
+          if(suffix = '8', null, toDate('2026-01-01')) as class_start,
+          if(suffix = '8', null, toDate('2026-12-31')) as class_end,
+          if(suffix = '8','unorderable_overview','available') as class_date_status,
+          multiIf(suffix = '1','2026-11-04', suffix = '2','2026-11-01',
+            suffix = '6','2026-10-02', suffix = '8','', '2026-10-01') as overview_dumped_at
+        from values('suffix String, current_lms_pass_mark_pct Nullable(Float64)',
+          ('1',58),('2',NULL),('3',NULL),('4',NULL),('5',NULL),
+          ('6',NULL),('7',100),('8',NULL),('9',NULL)
         )

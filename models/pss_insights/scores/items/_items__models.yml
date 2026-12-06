@@ -85,7 +85,7 @@ models:
       - name: source_result_id
         description: Nullable String Django question-result PK. Additional live result IDs require a selection decision.
       - name: item_outcome
-        description: Nullable source status, for example answered or unanswered. This field preserves the provider vocabulary.
+        description: Nullable raw MeasureUp question status. Recognized values are pass, fail and unanswered. Other values are retained for reconciliation. The parent exam's pass result is a separate field.
       - name: provider_item_score
         description: Nullable Float64 in provider-native score units. Retains explicit zero and partial values.
       - name: earned_points
@@ -97,4 +97,4 @@ models:
       - name: result_status
         data_tests:
           - accepted_values:
-              values: [provider_score_observed, score_missing, score_invalid, unanswered, within_attempt_selection_unapproved]
+              values: [provider_score_observed, score_missing, score_invalid, unanswered, unsupported_question_status, within_attempt_selection_unapproved]

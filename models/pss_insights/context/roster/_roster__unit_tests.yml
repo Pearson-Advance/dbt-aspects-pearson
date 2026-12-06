@@ -92,12 +92,16 @@ unit_tests:
     overrides:
       vars: {pss_roster_reconciled_until_utc: '2099-12-31 23:59:59'}
     given:
+      - input: ref('int_pss_class_reconciliation')
+        format: sql
+        rows: |
+          select 'G' as ccx_id, false as roster_matches
       - input: ref('int_pss_class_context')
         format: sql
         rows: |
           select * from values(
             'ccx_id String, institution_ccx_id Nullable(String), institution_id Nullable(String)',
-            ('A', '10', '1'), ('B', '20', '1'), ('C', '30', '1'), ('D', '40', '1'), ('E', NULL,NULL), ('F', '60', '2'))
+            ('A', '10', '1'), ('B', '20', '1'), ('C', '30', '1'), ('D', '40', '1'), ('E', NULL,NULL), ('F', '60', '2'), ('G', '70', '2'))
       - input: ref('int_pss_roster_evidence')
         format: sql
         rows: |
@@ -126,21 +130,31 @@ unit_tests:
           ('C', 2, 1, 1, 0, 0, 0, 0, 2, 2, 0, 0, 'identity_incomplete', 1, NULL),
           ('D', 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 1, 'registration_policy_pending', 1, NULL),
           ('E', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 'class_scope_unavailable', 1, NULL),
-          ('F', 1, 1, 0, 0, 0, 0, 0, 1, 1, 0, 0, 'resolved', 1, 1))
+          ('F', 1, 1, 0, 0, 0, 0, 0, 1, 1, 0, 0, 'resolved', 1, 1),
+          ('G', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 'reconciliation_mismatch', 0, NULL))
 
-  - name: pss_unreconciled_extract_has_no_registered_denominator
+  - name: pss_default_roster_exposes_observed_counts_and_withholds_unverified_denominator
     model: int_pss_roster_coverage
     overrides:
-      vars: {pss_roster_reconciled_until_utc: '2000-01-01 00:00:00'}
+      vars: {pss_roster_reconciled_until_utc: ''}
     given:
+      - input: ref('int_pss_class_reconciliation')
+        format: sql
+        rows: |
+          select arrayJoin(['C','D','E']) as ccx_id, ccx_id != 'E' as roster_matches
       - input: ref('int_pss_class_context')
         format: sql
-        rows: "select 'A' as ccx_id, '10' as institution_ccx_id, '1' as institution_id"
+        rows: |
+          select * from values('ccx_id String, institution_ccx_id String, institution_id String',
+            ('A','10','1'), ('B','20','1'), ('C','30','1'), ('D','40','1'), ('E','50','1'))
       - input: ref('int_pss_roster_evidence')
         format: sql
         rows: |
-          select 'A' as ccx_id, '1' as lms_user_id, 'resolved' as identity_status,
-                 toUInt8(1) as is_registered, ['Active'] as enrollment_states where 0
+          select 'B' as ccx_id, '1' as lms_user_id, 'resolved' as identity_status,
+                 toNullable(toUInt8(1)) as is_registered, ['Active'] as enrollment_states
+          union all select 'D','1','resolved',1,['Active']
+          union all select 'D','2','resolved',null,['Expired']
+          union all select 'E','1','resolved',1,['Active']
     expect:
       format: sql
       rows: |
@@ -153,4 +167,8 @@ unit_tests:
            learners_with_inactive_state UInt64, learners_with_expired_state UInt64,
            roster_status String, source_reconciled UInt8,
            registered_actor_denominator Nullable(UInt64)',
-          ('A', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 'empty', 0, NULL))
+          ('A', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 'empty', 0, NULL),
+          ('B', 1, 1, 0, 0, 0, 0, 0, 1, 1, 0, 0, 'resolved', 0, NULL),
+          ('C', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 'empty', 1, 0),
+          ('D', 1, 1, 0, 0, 0, 0, 0, 2, 1, 0, 1, 'resolved', 1, 1),
+          ('E', 1, 1, 0, 0, 0, 0, 0, 1, 1, 0, 0, 'reconciliation_mismatch', 0, NULL))

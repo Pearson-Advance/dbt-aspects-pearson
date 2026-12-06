@@ -331,7 +331,7 @@ unit_tests:
           select
               '30' as source_id, '3000' as question_id, '20' as subdomain_attempt_id,
               '5' as score, 'False' as answer_shown, 'False' as review_marked,
-              'answered' as status, 'True' as displayed
+              'pass' as status, 'True' as displayed
           union all
           select
               '31', '3001', '20',
@@ -341,7 +341,7 @@ unit_tests:
           select
               '32', '3000', '21',
               '1', 'False', 'False',
-              'answered', 'True'
+              'pass', 'True'
       - input: ref("int_measureup_question_current")
         format: sql
         rows: |
@@ -404,7 +404,7 @@ unit_tests:
             '30' as question_attempt_id, '20' as subdomain_attempt_id, '3000' as question_id,
             'Q1' as question_name, 'multiple_choice' as question_type,
             '5' as score, 'False' as answer_shown, 'False' as review_marked,
-            'answered' as question_attempt_status, 'True' as displayed,
+            'pass' as question_attempt_status, 'True' as displayed,
             '10' as attempt_domain_id, '2000' as exam_subdomain_id,
             'Comprehension' as exam_subdomain_name,
             '1' as exam_attempt_id, '1000' as exam_domain_id, 'Reading' as exam_domain_name,

@@ -1,9 +1,15 @@
 {{ config(tags=["pss_scores"]) }}
 
-select ccx_id, actor_id, subsection_block_id, exam_test_id, mode
+select
+    ccx_id,
+    actor_id,
+    subsection_block_id,
+    provider,
+    exam_test_id,
+    if(provider = 'measureup', mode, '') as sequence_mode
 from {{ ref("rpt_pss_activity_attempts") }}
 where attempt_number is not null
-group by ccx_id, actor_id, subsection_block_id, exam_test_id, mode
+group by ccx_id, actor_id, subsection_block_id, provider, exam_test_id, sequence_mode
 having
     min(attempt_number) != 1
     or max(attempt_number) != count()

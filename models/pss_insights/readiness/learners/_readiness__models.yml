@@ -20,21 +20,21 @@ seeds:
         evidence_ref: String
 models:
   - name: int_pss_readiness_history_coverage
-    description: Valid independently reconciled learner, activity-type and publication intervals for readiness.
+    description: Independently reconciled learner, activity-type and publication intervals available for auditing.
   - name: int_pss_readiness_evidence
     description: >-
       One linked sitting or one current Quiz/Lab activity-score observation per learner and CCX.
-      Dates and flags preserve what can be reconstructed. A native grade alone does not verify a sitting.
+      The native LMS subsection grade supplies current readiness independently of whole-sitting evidence.
       Practice item totals come from the canonical practice attempt, including its item-coverage decision.
     data_tests:
       - dbt_utils.unique_combination_of_columns:
           combination_of_columns: [ccx_id, actor_id, evidence_kind, source_key]
   - name: rpt_pss_learner_readiness_current
     description: >-
-      One row per registered learner and eligible CCX, using the current roster and approved course policy.
-      The readiness fraction is the weighted mean across eligible attempted Quiz, Lab and Practice Exam types.
+      One row per registered learner and eligible CCX, using the current roster, Studio grading policy and evidence at snapshot refresh.
+      The readiness fraction is the weighted mean across observed Quiz/Lab grades and eligible Practice Exam item totals.
       Per-type scores are fractions. Weight is the course percentage. Sitting and activity counts describe
-      observations. Type statuses identify the omitted or unresolved contribution. The practice numerator
+      observations. Native subsection grades count as activities and preserve the separate count of verified sittings. Type statuses identify the omitted or unresolved contribution. The practice numerator
       and denominator reflect observed scored items, including when another sitting has incomplete coverage.
     data_tests:
       - dbt_utils.unique_combination_of_columns:
@@ -42,6 +42,9 @@ models:
       - dbt_utils.expression_is_true:
           expression: "isNull(readiness_score) = isNull(readiness_status) and isNull(readiness_score) = isNotNull(readiness_unavailable_reason)"
     columns:
+      - name: readiness_refreshed_at
+        description: UTC DateTime64(6) when the latest stored snapshot calculation started, including rows with unavailable readiness.
+        data_tests: [not_null]
       - name: readiness_score
         description: Nullable Float64 fraction in [0,1]. The band uses the unrounded weighted evidence.
         data_tests:

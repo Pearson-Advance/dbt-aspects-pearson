@@ -7,5 +7,17 @@ select
     count() = 1
     and approved_unit in ('', 'fraction', 'percent')
     and version_pairing in (0, 1) as valid_policy
-from {{ ref("pss_measureup_score_units") }}
+from
+    (
+        {{
+            pss_optional_input(
+                var("pss_measureup_score_units_model", none),
+                {
+                    "master_course": "String",
+                    "score_unit": "String",
+                    "accept_version_pairing": "UInt8",
+                },
+            )
+        }}
+    )
 group by master_course

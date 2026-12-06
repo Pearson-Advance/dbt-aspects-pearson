@@ -26,10 +26,23 @@
             ~ ")"
         ) %}
     {% endif %}
-    {{ pss_delivery_type_counts(authorized_classes, classes, delivery) }}
+    {{
+        pss_delivery_type_counts(
+            authorized_classes,
+            classes,
+            delivery,
+            (
+                "if(roster_status = 'resolved', resolved_registered_learners, registered_learners)"
+                if period_start is none and period_end is none
+                else "registered_learners"
+            ),
+        )
+    }}
 {% endmacro %}
 
-{% macro pss_delivery_type_counts(authorized_classes, classes, delivery) %}
+{% macro pss_delivery_type_counts(
+    authorized_classes, classes, delivery, roster_size="registered_learners"
+) %}
     with
         scoped_classes as (
             select
@@ -38,7 +51,8 @@
                 master_course,
                 catalog_status,
                 known_published_activities,
-                registered_learners
+                registered_learners,
+                {{ roster_size }} as delivery_roster_size
             from {{ classes }}
             where
                 notEmpty(ifNull(institution_id, ''))
@@ -59,7 +73,9 @@
                 d.activity_type as activity_type,
                 count() as listed,
                 count(d.delivery_complete) as evaluated,
-                countIf(d.delivery_complete = 1) as completed
+                countIf(d.delivery_complete = 1) as completed,
+                count(d.all_observed_learners_attempted) as observed_attempts_evaluated,
+                countIf(d.all_observed_learners_attempted = 1) as observed_completed
             from {{ delivery }} as d
             where
                 (d.institution_id, d.ccx_id)
@@ -83,9 +99,16 @@
                     known_activities,
                     null
                 ) as total_activities,
+                if(
+                    coalesce(d.observed_attempts_evaluated, 0) = coalesce(d.listed, 0),
+                    coalesce(d.observed_completed, 0),
+                    null
+                ) as activities_attempted_by_all_observed_learners,
+                coalesce(d.listed, 0)
+                - coalesce(d.evaluated, 0) as activities_with_unknown_completion,
                 {{
                     pss_completed_activities(
-                        "c.registered_learners",
+                        "c.delivery_roster_size",
                         "total_activities",
                         "d.listed",
                         "d.evaluated",

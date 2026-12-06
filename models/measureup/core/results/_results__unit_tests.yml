@@ -67,7 +67,7 @@ unit_tests:
               toUUID('22222222-2222-2222-2222-000000000001') as sink_event_id, '2' as schema_version
           union all
           select '32' as source_id, '502' as question_id, '22' as subdomain_attempt_id, '100.00' as score,
-              'True' as answer_shown, 'True' as review_marked, 'answered' as status, 'True' as displayed,
+              'True' as answer_shown, 'True' as review_marked, 'pass' as status, 'True' as displayed,
               '{"selected":["option-a"]}' as answer, 'DELETE' as operation, 'True' as is_deleted,
               '2026-01-01 00:00:01.000000+00:00' as source_updated_at,
               '2026-01-01 00:00:02.000000+00:00' as time_last_dumped,

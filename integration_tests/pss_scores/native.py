@@ -172,7 +172,7 @@ def load_items(f):
         ],
     )
 
-    def answer(number, item, score, status="answered", parent="8112"):
+    def answer(number, item, score, status, parent="8112"):
         return snapshot(
             number,
             question_id=item,
@@ -181,7 +181,7 @@ def load_items(f):
             score=score,
         )
 
-    first = answer(8121, "8103", "50")
+    first = answer(8121, "8103", "50", "pass")
     corrected = dict(
         first,
         score="75.5",
@@ -195,10 +195,10 @@ def load_items(f):
             first,
             corrected,
             answer(8122, "8104", "", "unanswered"),
-            answer(8123, "8105", "0"),
-            answer(8124, "8105", "1"),
-            answer(8125, "8103", "0", parent="unresolved"),
-            answer(8126, "8153", "0"),
+            answer(8123, "8105", "0", "fail"),
+            answer(8124, "8105", "1", "pass"),
+            answer(8125, "8103", "0", "fail", parent="unresolved"),
+            answer(8126, "8153", "0", "fail"),
         ],
     )
 

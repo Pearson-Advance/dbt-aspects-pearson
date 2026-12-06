@@ -22,19 +22,10 @@ with
         from {{ ref("int_pss_assignment_publications") }} array
         join subsections as item
         where snapshot_status = 'observed'
-    ),
-    mappings as (
-        select master_course, assignment_type, any(activity_type) as mapped_type
-        from {{ ref("pss_assignment_type_mapping") }}
-        group by master_course, assignment_type
-        having
-            count() = 1
-            and mapped_type in ('Quiz', 'Lab', 'Practice Exam', 'Final Exam')
-            and notEmpty(assignment_type)
     )
-select b.*, nullIf(m.mapped_type, '') as activity_type
+select b.*, {{ pss_assignment_type("b.assignment_type", "m") }} as activity_type
 from blocks as b
 left join
-    mappings as m
+    {{ ref("int_pss_assignment_type_overrides") }} as m
     on m.master_course = b.master_course
     and m.assignment_type = b.assignment_type

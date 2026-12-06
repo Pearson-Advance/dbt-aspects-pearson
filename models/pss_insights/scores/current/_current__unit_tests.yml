@@ -69,6 +69,9 @@ unit_tests:
             Lab: lms_subsection
             Final Exam: measureup_latest_finished
     given:
+      - input: ref('int_pss_ccx_overview_dates')
+        format: sql
+        rows: select 'A' as ccx_id, toNullable(72.) as current_lms_pass_mark_pct
       - input: ref('int_pss_activity_catalog')
         format: sql
         rows: |
@@ -100,7 +103,7 @@ unit_tests:
         select 'A' as ccx_id, 'L' as actor_id, subsection_block_id, 'inst' as institution_id,
             'course-v1:O+C+R' as master_course, activity_type,
             multiIf(activity_type='Lab','lms_subsection',activity_type='Final Exam','measureup_latest_finished','agreement') as selection_rule,
-            score_status,score_pct,score_source,
+            score_status,score_pct,score_source,cast(null as Nullable(Float64)) as current_lms_pass_mark_pct,
             toDateTime64('2026-11-01 12:00:00',6,'UTC') + toIntervalSecond(seconds) as score_observed_at,
             selected_source_ids,native_grade_count,provider_attempt_count,
             if(score_status in ('missing_grade_field','unfinished_attempt'),[score_status],[]) as evidence_gaps
@@ -115,6 +118,40 @@ unit_tests:
             ('tied','Final Exam','conflicting_latest_scores',NULL,NULL,2,[('measureup','1'),('measureup','2')],0,2),
             ('native_tie','Quiz','conflicting_latest_scores',NULL,NULL,2,[('native','1'),('native','2')],2,0),
             ('unfinished','Quiz','unfinished_attempt',NULL,NULL,1,[('measureup','x')],0,1))
+
+  - name: pss_native_final_reads_current_mark_from_its_own_ccx
+    model: rpt_pss_activity_scores_current
+    given:
+      - input: ref('int_pss_activity_catalog')
+        format: sql
+        rows: |
+          select ccx_id, 'school' as institution_id, 'course-v1:O+C+R' as master_course,
+            'final' as subsection_block_id, 'Final Exam' as activity_type, true as in_latest_publish
+          from values('ccx_id String',('A'),('B'),('C'),('D'))
+      - input: ref('int_pss_activity_score_candidates')
+        format: sql
+        rows: |
+          select ccx_id, 'student' as actor_id, 'final' as subsection_block_id, provider,
+            '1' as source_id, toDateTime64('2026-11-01 13:00:00', 6, 'UTC') as observed_at,
+            true as is_finished, toNullable(75.) as score_pct, 'observed' as score_status
+          from values('ccx_id String, provider String',('A','native'),('B','native'),('C','native'),('D','measureup'))
+      - input: ref('int_pss_ccx_overview_dates')
+        format: sql
+        rows: |
+          select * from values('ccx_id String, current_lms_pass_mark_pct Nullable(Float64)',
+            ('A',70),('B',80),('D',60))
+    expect:
+      format: sql
+      rows: |
+        select ccx_id, 'student' as actor_id, 'final' as subsection_block_id,
+          'school' as institution_id, 'course-v1:O+C+R' as master_course, 'Final Exam' as activity_type,
+          'agreement' as selection_rule, 'observed' as score_status, toNullable(75.) as score_pct,
+          if(ccx_id='D','measureup','native') as score_source, current_lms_pass_mark_pct,
+          toDateTime64('2026-11-01 13:00:00',6,'UTC') as score_observed_at,
+          [tuple(score_source,'1')] as selected_source_ids, toUInt64(ccx_id!='D') as native_grade_count,
+          toUInt64(ccx_id='D') as provider_attempt_count, cast([] as Array(String)) as evidence_gaps
+        from values('ccx_id String, current_lms_pass_mark_pct Nullable(Float64)',
+          ('A',70),('B',80),('C',NULL),('D',NULL))
 
   - name: pss_score_candidates_keep_latest_lms_ties_and_provider_identity
     model: int_pss_activity_score_candidates
@@ -131,10 +168,15 @@ unit_tests:
         format: sql
         rows: |
           select 'A' as ccx_id, 'L' as actor_id, 'section' as subsection_block_id, 'measureup' as provider,
-            id as attempt_key, if(id='old','Quiz',if(id='early',null,'Final Exam')) as activity_type,
-            'Final Exam' as catalog_activity_type, cast(null as Nullable(DateTime64(6,'UTC'))) as attempt_finished_at,
-            false as is_finished, cast(null as Nullable(Float64)) as score_pct, 'missing_score' as score_status
-          from values('id String',('p'),('old'),('early'))
+            id as attempt_key,
+            multiIf(id='old','Quiz',id='early',null,id='p','Final Exam','Practice Exam') as activity_type,
+            if(id in ('p','old','early'),'Final Exam','Practice Exam') as catalog_activity_type,
+            id in ('practice','wrong-mode','unknown-mode') as is_finished,
+            if(is_finished,toDateTime64('2026-11-01 12:00:02',6,'UTC'),null) as attempt_finished_at,
+            if(is_finished,92.,null) as score_pct, if(is_finished,'observed','missing_score') as score_status,
+            multiIf(id='unknown-mode',null,id='practice',1,0) as is_eligible_practice,
+            if(id='unknown-mode','unrecognized_mode','approved') as eligibility_status
+          from values('id String',('p'),('old'),('early'),('practice'),('wrong-mode'),('unknown-mode'))
     expect:
       format: sql
       rows: |
@@ -143,4 +185,5 @@ unit_tests:
           is_finished,score_pct,score_status
         from values('provider String, source_id String, is_finished Bool, score_pct Nullable(Float64), score_status String',
               ('native','new',true,10,'observed'),('native','tie',true,20,'observed'),
-              ('measureup','p',false,NULL,'unfinished_attempt'),('measureup','early',false,NULL,'activity_type_at_start_unavailable'))
+              ('measureup','p',false,NULL,'unfinished_attempt'),('measureup','early',false,NULL,'activity_type_at_start_unavailable'),
+              ('measureup','practice',true,92,'observed'),('measureup','unknown-mode',true,NULL,'unrecognized_mode'))

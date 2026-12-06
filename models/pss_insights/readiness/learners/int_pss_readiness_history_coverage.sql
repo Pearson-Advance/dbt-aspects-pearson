@@ -16,14 +16,25 @@ with
             parseDateTime64BestEffortOrNull(verified_at, 6, 'UTC') as checked_at,
             parseDateTime64BestEffortOrNull(valid_until, 6, 'UTC') as expires_at
         from
-            {{
-                ref(
-                    var(
-                        "pss_readiness_history_coverage_model",
-                        "pss_readiness_history_coverage",
+            (
+                {{
+                    pss_optional_input(
+                        var("pss_readiness_history_coverage_model", none),
+                        {
+                            "institution_id": "String",
+                            "ccx_id": "String",
+                            "actor_id": "String",
+                            "snapshot_id": "String",
+                            "activity_type": "String",
+                            "coverage_start": "String",
+                            "coverage_end": "String",
+                            "verified_at": "String",
+                            "valid_until": "String",
+                            "evidence_ref": "String",
+                        },
                     )
-                )
-            }}
+                }}
+            )
         where
             notEmpty(trim(ifNull(evidence_ref, '')))
             and activity_type in ('Quiz', 'Lab', 'Practice Exam')

@@ -19,8 +19,9 @@ models:
   - name: int_pss_learner_attempt_summary
     description: >
       Observed qualifying Final Exam and eligible practice-mode attempts per CCX and actor.
-      Each score model input row represents one distinct attempt. The native final uses its
-      configured mark. MeasureUp uses the attempt's test-version cut score. A missing
+      Each input row represents one distinct attempt. A submitted timed or proctored Open edX
+      Final establishes participation and has no attempt-level academic grade. A validated, explicit legacy
+      MeasureUp final rule selects MeasureUp sittings and the attempt's test-version cut score. A missing
       threshold, missing/invalid score, unsupported provider/rule or disagreement with a
       recorded MeasureUp pass flag leaves the attempt unresolved. The learner remains in
       the attempted population. An absent MeasureUp flag permits use of the exam threshold.
@@ -29,10 +30,11 @@ models:
     description: >
       Current registered class membership and distinct visits to applicable published units.
       Use the latest CCX block structure if present, otherwise the master tree under a
-      reviewed class applicability rule. Restrict explicit subsection overrides to the
-      selected parents. Visits must come from the exact class and match the master or
-      class form of the same unit key. Verify the unit inventory and navigation feed
-      for that class/publication before certifying the ratio. Repeated visits and
+      class applicability rule. Restrict explicit subsection overrides to the selected
+      parents. Visits must come from the exact class and match the master or class form
+      of the same unit key. A visit from any registered learner to an applicable unit
+      establishes observed navigation for the class at refresh. A current independent
+      coverage record can also confirm a class with no visits. Repeated visits and
       historical units do not add to the numerator.
 
   - name: rpt_pss_learner_progress
@@ -52,13 +54,15 @@ models:
       - name: course_grade
         description: Latest LMS course-grade fraction. Missing grades or differing grades tied at the latest timestamp stay null.
       - name: content_progress
-        description: Distinct visited published units divided by published units, from zero to one. Null without verified coverage or a positive denominator.
+        description: Fraction of applicable published units visited as of the refresh. Null without a positive unit count or class navigation evidence.
       - name: published_unit_count
         description: Distinct units in the applicable current class structure. An explicitly empty class curriculum has zero. An unavailable unit inventory has NULL.
       - name: observed_visited_unit_count
         description: Distinct registered-learner visits to those units observed in this class, including when coverage remains unverified.
       - name: visited_unit_count
-        description: Observed distinct units when coverage is verified. A registered learner with no visits then has zero.
+        description: Distinct units visited when the class has a positive unit count and observed or independently verified navigation. A registered learner with no visits then has zero.
+      - name: readiness_refreshed_at
+        description: UTC time of the materialized readiness calculation for this membership, including evaluations with no contributing activities.
       - name: readiness_score
         description: Readiness nullable fraction on 0–1 for this institution, CCX and registered actor.
       - name: readiness_status

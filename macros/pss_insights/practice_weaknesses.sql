@@ -36,16 +36,37 @@
             inner join classes as c on c.ccx_id = r.ccx_id
             where r.is_registered = 1
         ),
+        practice_results as (
+            select *
+            from {{ ref("rpt_pss_practice_subdomain_results") }}
+            where
+                (institution_id, ccx_id) in (select institution_id, ccx_id from classes)
+                {% if bounded %}
+                    and attempted_at >= window_start and attempted_at < window_end
+                {% endif %}
+        ),
         eligibility_gaps as (
             select
+                institution_id,
                 ccx_id,
                 actor_id,
                 countIf(
-                    is_eligible_practice is null or activity_type is null
+                    activity_type is null
+                    or (
+                        is_eligible_practice is null
+                        and eligibility_status != 'unfinished_attempt'
+                    )
                     {% if bounded %}
                         or (is_eligible_practice = 1 and attempted_at is null)
                     {% endif %}
-                ) as unresolved
+                ) as unresolved,
+                countIf(
+                    is_eligible_practice = 1
+                    and (institution_id, ccx_id, actor_id, attempt_key) not in (
+                        select institution_id, ccx_id, actor_id, attempt_key
+                        from practice_results
+                    )
+                ) as missing_item_details
                 {% if bounded %}
                     ,
                     countIf(
@@ -68,50 +89,24 @@
                         or (attempted_at >= window_start and attempted_at < window_end)
                     )
                 {% endif %}
-            group by ccx_id, actor_id
+            group by institution_id, ccx_id, actor_id
         ),
-        {% if bounded %}
-            learner_certificates as (
-                select distinct
-                    institution_id, ccx_id, actor_id, snapshot_id, 1 as covered
-                from {{ ref("int_pss_readiness_history_coverage") }}
-                where
-                    activity_type = 'Practice Exam'
-                    and (institution_id, ccx_id)
-                    in (select institution_id, ccx_id from classes)
+        unlinked as (
+            select distinct institution_id, ccx_id, actor_id
+            from {{ ref("int_pss_reporting_unlinked_attempts") }}
+            where
+                (institution_id, ccx_id) in (select institution_id, ccx_id from classes)
+                and may_affect_practice_score
+                {% if bounded %}
                     and (
-                        (full_history and checked_at >= window_end)
-                        or (starts_at <= window_start and ends_at >= window_end)
+                        attempted_at is null
+                        or (attempted_at >= window_start and attempted_at < window_end)
                     )
-            ),
-            certified as (
-                select distinct institution_id, ccx_id, subsection_block_id, snapshot_id
-                from {{ ref("int_pss_activity_attempt_coverage") }}
-                where
-                    (institution_id, ccx_id)
-                    in (select institution_id, ccx_id from classes)
-                    and coverage_start <= window_start
-                    and coverage_end >= window_end
-            ),
-            coverage_gaps as (
-                select a.ccx_id as ccx_id, count() as unverified_activities
-                from {{ ref("int_pss_activity_catalog") }} as a
-                left anti join
-                    certified as cert
-                    on cert.institution_id = a.institution_id
-                    and cert.ccx_id = a.ccx_id
-                    and cert.snapshot_id = a.snapshot_id
-                    and cert.subsection_block_id = a.subsection_block_id
-                where
-                    a.in_latest_publish
-                    and a.activity_type = 'Practice Exam'
-                    and (a.institution_id, a.ccx_id)
-                    in (select institution_id, ccx_id from classes)
-                group by a.ccx_id
-            ),
-        {% endif %}
+                {% endif %}
+        ),
         pooled as (
             select
+                institution_id,
                 ccx_id,
                 actor_id,
                 domain_id,
@@ -124,16 +119,12 @@
                     or (mapping_status != 'verified' and total_items > 0)
                 ) as unresolved,
                 correct / nullIf(total, 0) as score
-            from {{ ref("rpt_pss_practice_subdomain_results") }}
-            where
-                (institution_id, ccx_id) in (select institution_id, ccx_id from classes)
-                {% if bounded %}
-                    and attempted_at >= window_start and attempted_at < window_end
-                {% endif %}
-            group by ccx_id, actor_id, domain_id, subdomain_id
+            from practice_results
+            group by institution_id, ccx_id, actor_id, domain_id, subdomain_id
         ),
         ranked as (
             select
+                institution_id,
                 ccx_id,
                 actor_id,
                 1 as has_practice,
@@ -161,7 +152,7 @@
                     3
                 ) as observed_weaknesses
             from pooled
-            group by ccx_id, actor_id
+            group by institution_id, ccx_id, actor_id
         )
     select
         r.institution_id as institution_id,
@@ -174,50 +165,33 @@
                 or window_end is null
                 or window_start >= window_end,
                 'invalid_window',
-                ifNull(ic.inventory_status, '')
-                not in ('classified', 'no_graded_subsections')
-                or ifNull(pub.publication_status, '') != 'observed'
-                or pub.published_time is null
-                or pub.published_time > window_start
-                or (
-                    ifNull(lc.covered, 0) = 0
-                    and ifNull(cg.unverified_activities, 0) > 0
-                ),
-                'interval_unverified',
             {% endif %}
-            ifNull(e.unresolved, 0) > 0,
+            ifNull(e.unresolved, 0) > 0
+            or (r.institution_id, r.ccx_id, r.actor_id)
+            in (select institution_id, ccx_id, actor_id from unlinked),
             'eligibility_unavailable',
             {% if bounded %}
                 ifNull(e.missing_period_score, 0) > 0,
                 'period_score_history_unavailable',
             {% endif %}
-            ifNull(p.unresolved_items, 0) > 0,
+            ifNull(p.unresolved_items, 0) > 0 or ifNull(e.missing_item_details, 0) > 0,
             'item_or_mapping_unavailable',
             ifNull(p.has_practice, 0) = 0,
-            {% if bounded %} 'no_eligible_practice'
-            {% else %} 'no_observed_practice'
-            {% endif %},
+            'no_observed_practice',
             p.eligible_items = 0,
             'zero_eligible_items',
             'ranked'
         ) as ranking_status,
         if(ranking_status = 'ranked', p.observed_weaknesses, []) as top_weaknesses
     from roster as r
-    left join ranked as p on r.ccx_id = p.ccx_id and r.actor_id = p.actor_id
-    left join eligibility_gaps as e on r.ccx_id = e.ccx_id and r.actor_id = e.actor_id
-    {% if bounded %}
-        left join
-            {{ ref("int_pss_class_inventory_coverage") }} as ic on r.ccx_id = ic.ccx_id
-        left join
-            {{ ref("int_pss_master_publication") }} as pub
-            on pub.master_course = r.master_course
-            and pub.snapshot_id = ic.snapshot_id
-        left join
-            learner_certificates as lc
-            on lc.institution_id = r.institution_id
-            and lc.ccx_id = r.ccx_id
-            and lc.actor_id = r.actor_id
-            and lc.snapshot_id = ic.snapshot_id
-        left join coverage_gaps as cg on r.ccx_id = cg.ccx_id
-    {% endif %}
+    left join
+        ranked as p
+        on r.institution_id = p.institution_id
+        and r.ccx_id = p.ccx_id
+        and r.actor_id = p.actor_id
+    left join
+        eligibility_gaps as e
+        on r.institution_id = e.institution_id
+        and r.ccx_id = e.ccx_id
+        and r.actor_id = e.actor_id
 {% endmacro %}

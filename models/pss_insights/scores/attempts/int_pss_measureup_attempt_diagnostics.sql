@@ -5,9 +5,30 @@ select
     lti_launch_event_id,
     nullIf(ccx_id, '') as ccx_id,
     subsection_block_id,
-    resolved_link_status as issue
+    multiIf(
+        resolved_link_status != 'linked',
+        resolved_link_status,
+        type_at_start is null,
+        classification_status,
+        'outside_measureup_practice_scope'
+    ) as issue
 from {{ ref("int_pss_measureup_attempt_attribution") }}
-where resolved_link_status != 'linked'
+where
+    resolved_link_status != 'linked'
+    or type_at_start is null
+    or (
+        ifNull(type_at_start, '') != 'Practice Exam'
+        and (
+            master_course,
+            ifNull(type_at_start, ''),
+            lowerUTF8(trim(ifNull(raw_state, ''))),
+            lowerUTF8(trim(ifNull(raw_mode, '')))
+        ) not in (
+            select master_course, activity_type, required_state, required_mode
+            from {{ ref("int_pss_measureup_attempt_rules") }}
+            where valid_rule
+        )
+    )
 union all
 select
     null as exam_attempt_id,

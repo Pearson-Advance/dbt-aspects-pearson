@@ -21,15 +21,17 @@ models:
   - name: rpt_pss_class_activity_delivery
     description: >
       One row per eligible CCX and applicable current published master subsection, including
-      activities with no sitting. The snapshot counts distinct registered actors with positive
-      score model participation. pss_class_activity_delivery(start, end, authorized_classes)
-      recomputes participation and the observed attempt mean for UTC [start,end). It uses current
-      roster and publication and retains current-score difficulty.
+      activities with no sitting. Current native Quiz and Lab delivery uses Open edX learner completion
+      for the licensed class roster. Attempt fields always use distinct registered actors with
+      qualifying whole-activity evidence. pss_class_activity_delivery(start, end, authorized_classes)
+      recomputes attempt-based delivery for UTC [start,end) using the current roster and publication.
     data_tests:
       - dbt_utils.unique_combination_of_columns:
           combination_of_columns: ["ccx_id", "subsection_block_id"]
       - dbt_utils.expression_is_true:
-          expression: "isNull(registered_learners) = 0 or (isNull(delivery_complete) and isNull(attempted_learners))"
+          expression: "registered_learners is not null or attempted_learners is null"
+      - dbt_utils.expression_is_true:
+          expression: "delivery_complete is null or observed_registered_learners > 0"
     columns:
       - name: ccx_id
         data_tests: [not_null]
@@ -44,6 +46,8 @@ models:
         description: Resolved registered actors observed in the source.
       - name: observed_attempted_learners
         description: Distinct registered learners with positively qualified whole-activity participation in scope.
+      - name: all_observed_learners_attempted
+        description: True when each member of the nonempty, fully identified observed roster has a qualifying sitting in scope. NULL for unavailable inventory, invalid periods, or an unresolved or empty observed roster, or insufficient whole-attempt evidence for a Quiz or Lab.
       - name: attempted_learners
         description: Exact coverage or all reconciled registered learners observed. Otherwise NULL.
       - name: participation_status
@@ -51,7 +55,12 @@ models:
       - name: telemetry_complete
         description: A current independent claim covers the same institution, CCX, activity and publication, with resolved eligible evidence.
       - name: delivery_complete
-        description: Every registered learner participated. NULL for an empty roster or unresolved result.
+        description: >
+          True when Open edX marks the current native Quiz or Lab complete for every learner in the
+          nonempty, resolved licensed roster. One explicitly incomplete learner establishes that the
+          activity is still pending. When native completion is unavailable, qualifying
+          whole-activity participation can establish delivery under its existing coverage rules.
+          Empty rosters and indeterminate results return NULL.
       - name: avg_score_pct
         description: Current mean of available learner/activity scores from the score models on 0–100.
       - name: avg_attempt_score_pct

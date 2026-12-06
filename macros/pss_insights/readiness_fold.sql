@@ -1,4 +1,4 @@
-{% macro pss_readiness_fold(contributions) %}
+{% macro pss_readiness_fold(contributions, current_snapshot=false) %}
     {% set types = [("quiz", "Quiz"), ("lab", "Lab"), ("practice", "Practice Exam")] %},
     -- Carry the three independent denominators into the comparison. This preserves
     -- an exact 0.70 when the pooled practice ratio has a repeating decimal.
@@ -66,13 +66,10 @@
                     'invalid_period',
                     'inventory_unavailable',
                     'eligibility_unavailable',
-                    'whole_attempt_unverified',
                     'weight_unavailable',
                     'period_score_history_unavailable',
                     'attempt_score_unavailable',
-                    'practice_item_coverage_unavailable',
-                    'activity_aggregation_unapproved',
-                    'telemetry_unverified'
+                    'practice_item_coverage_unavailable'
                 ]
             ) as blocker,
             nullIf(
@@ -80,16 +77,12 @@
                     notEmpty(blocker),
                     blocker,
                     weight_sum = 0
-                    and quiz_sittings + lab_sittings + practice_sittings > 0,
+                    and quiz_activities + lab_activities + practice_activities > 0,
                     'zero_eligible_weight',
-                    weight_sum = 0
-                    and has(
-                        [quiz_status, lab_status, practice_status],
-                        'zero_weight_unverified'
-                    ),
-                    'telemetry_unverified',
                     weight_sum = 0,
-                    'no_eligible_attempts',
+                    {% if current_snapshot %} 'no_observed_activity',
+                    {% else %} 'no_eligible_attempts',
+                    {% endif %}
                     ''
                 ),
                 ''
@@ -130,5 +123,8 @@
         {% endfor %}
         observed_practice_correct_items,
         observed_practice_total_items
+        {% if current_snapshot %}
+            , {{ pss_snapshot_time() }} as readiness_refreshed_at
+        {% endif %}
     from calculated
 {% endmacro %}

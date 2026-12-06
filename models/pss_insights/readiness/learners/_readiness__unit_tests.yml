@@ -1,0 +1,158 @@
+version: 2
+
+unit_tests:
+  - name: test_pss_current_readiness_uses_observed_grades_at_refresh
+    model: rpt_pss_learner_readiness_current
+    overrides:
+      macros:
+        pss_snapshot_time: "toDateTime64('2026-01-01 12:00:00.123456', 6, 'UTC')"
+    description: >
+      Calculate current readiness without history attestations or master-specific rules.
+      Two different native Quiz scores count as two activities and zero verified sittings.
+      Pool answers from eligible practice sittings, preserve genuine zeros, and keep
+      unscored or conflicting observations distinguishable from no observations.
+    given:
+      - input: ref('int_pss_class_inventory_coverage')
+        format: sql
+        rows: |
+          select 'I' as institution_id, ccx_id, 'course-v1:O+Navy+R' as master_course, 'classified' as inventory_status
+          from values('ccx_id String','A','B')
+      - input: ref('int_pss_learner_class_context')
+        format: sql
+        rows: |
+          select ccx_id, actor_id, actor_id != 'excluded' as is_registered
+          from values('ccx_id String, actor_id String', ('A','L1'),('A','L2'),('A','L3'),('A','L4'),
+            ('B','L1'),('B','L5'),('B','L6'),('B','L7'),('A','excluded'))
+      - input: ref('int_pss_grading_policy')
+        format: sql
+        rows: |
+          select 'course-v1:O+Navy+R' as master_course, activity_type, weight
+          from values('activity_type String, weight Float64',('Quiz',20),('Lab',30),('Practice Exam',40),('Final Exam',10))
+      - input: ref('int_pss_readiness_evidence')
+        format: sql
+        rows: |
+          select 'I' as institution_id, ccx_id, actor_id, activity_type, subsection_block_id, source_key,
+            if(activity_type='Practice Exam','sitting','current_score') as evidence_kind,
+            toUInt64(activity_type!='Practice Exam') as native_grade_count, cast([] as Array(String)) as selected_provider_attempt_keys,
+            eligible, score_pct, correct_items, total_items
+          from values('ccx_id String, actor_id String, activity_type String, subsection_block_id String, source_key String,
+              eligible Nullable(UInt8), score_pct Nullable(Float64), correct_items Nullable(UInt64), total_items Nullable(UInt64)',
+            ('A','L1','Quiz','Q1','Q1',null,40,null,null),('A','L1','Quiz','Q2','Q2',null,80,null,null),
+            ('A','L1','Practice Exam','P1','p1',1,null,1,2),('A','L1','Practice Exam','P1','p2',1,null,8,10),
+            ('A','L2','Quiz','Q1','Q1',null,60,null,null),('A','L3','Quiz','Q1','Q1',null,0,null,null),
+            ('A','L4','Practice Exam','P1','ineligible',0,null,1,1),
+            ('B','L1','Lab','Lab1','Lab1',null,80,null,null),('B','L5','Quiz','Q1','Q1',null,66,null,null),
+            ('B','L5','Lab','Lab1','Lab1',null,56,null,null),('B','L6','Quiz','Q1','Q1',null,null,null,null),
+            ('B','L7','Practice Exam','P1','no-items',1,null,null,null),('A','excluded','Quiz','Q1','Q1',null,100,null,null))
+    expect:
+      format: sql
+      rows: |
+        select 'I' as institution_id, ccx_id, 'course-v1:O+Navy+R' as master_course, actor_id,
+          readiness_score, readiness_status, readiness_unavailable_reason, contributing_weight,
+          multiIf(actor_id='L6','attempt_score_unavailable',quiz_activities>0,'contributed','no_observed_activity') as quiz_status,
+          toUInt64(0) as quiz_sittings, quiz_activities, toNullable(20.) as quiz_weight, quiz_score,
+          if(lab_activities>0,'contributed','no_observed_activity') as lab_status,
+          toUInt64(0) as lab_sittings, lab_activities, toNullable(30.) as lab_weight, lab_score,
+          multiIf(actor_id='L7','practice_item_coverage_unavailable',practice_sittings>0,'contributed','no_observed_activity') as practice_status,
+          practice_sittings, toUInt64(practice_sittings>0) as practice_activities, toNullable(40.) as practice_weight, practice_score,
+          if(practice_sittings=2,9,0) as observed_practice_correct_items, if(practice_sittings=2,12,0) as observed_practice_total_items,
+          toDateTime64('2026-01-01 12:00:00.123456', 6, 'UTC') as readiness_refreshed_at
+        from values('ccx_id String, actor_id String, readiness_score Nullable(Float64), readiness_status Nullable(String),
+          readiness_unavailable_reason Nullable(String), contributing_weight Float64, quiz_activities UInt64,
+          quiz_score Nullable(Float64), lab_activities UInt64, lab_score Nullable(Float64), practice_sittings UInt64,
+          practice_score Nullable(Float64)',
+          ('A','L1',.7,'On Target',null,60,2,.6,0,null,2,.75),
+          ('A','L2',.6,'Borderline',null,20,1,.6,0,null,0,null),
+          ('A','L3',0,'At Risk',null,20,1,0,0,null,0,null),
+          ('A','L4',null,null,'no_observed_activity',0,0,null,0,null,0,null),
+          ('B','L1',.8,'On Target',null,30,0,null,1,.8,0,null),
+          ('B','L5',.6,'Borderline',null,50,1,.66,1,.56,0,null),
+          ('B','L6',null,null,'attempt_score_unavailable',0,1,null,0,null,0,null),
+          ('B','L7',null,null,'practice_item_coverage_unavailable',0,0,null,0,null,1,null))
+  - name: test_pss_current_readiness_reweights_late_scores_and_preserves_policy_gaps
+    model: rpt_pss_learner_readiness_current
+    overrides:
+      macros:
+        pss_snapshot_time: "toDateTime64('2026-01-01 12:00:00.123456', 6, 'UTC')"
+    description: >
+      At a subsequent refresh L2 has a new observed zero-score Lab. The same 60% Quiz from
+      the first snapshot now carries 20/50 of the weight. Missing and zero Studio weights
+      produce distinct diagnostics when that Quiz is the only observed activity.
+    given:
+      - input: ref('int_pss_class_inventory_coverage')
+        format: sql
+        rows: |
+          select 'I' as institution_id, ccx_id, master_course, multiIf(ccx_id in ('A','U'),'partially_classified',ccx_id='N','unresolved_master','classified') as inventory_status
+          from values('ccx_id String, master_course String',('A','course-v1:O+Navy+R'),('U','course-v1:O+Navy+R'),('N','course-v1:O+Navy+R'),('M','missing'),('Z','zero'))
+      - input: ref('int_pss_learner_class_context')
+        format: sql
+        rows: |
+          select ccx_id, 'L2' as actor_id, 1 as is_registered from values('ccx_id String','A','U','N','M','Z')
+      - input: ref('int_pss_grading_policy')
+        format: sql
+        rows: |
+          select * from values('master_course String, activity_type String, weight Float64',
+            ('course-v1:O+Navy+R','Quiz',20),('course-v1:O+Navy+R','Lab',30),('course-v1:O+Navy+R','Practice Exam',40),
+            ('zero','Quiz',0))
+      - input: ref('int_pss_readiness_evidence')
+        format: sql
+        rows: |
+          select 'I' as institution_id, ccx_id, 'L2' as actor_id, activity_type, ifNull(activity_type,'unknown') as subsection_block_id,
+            subsection_block_id as source_key, if(isNull(activity_type),'sitting','current_score') as evidence_kind,
+            toUInt64(isNotNull(activity_type)) as native_grade_count,
+            cast([] as Array(String)) as selected_provider_attempt_keys, cast(null as Nullable(UInt8)) as eligible, score_pct,
+            cast(null as Nullable(UInt64)) as correct_items, cast(null as Nullable(UInt64)) as total_items
+          from values('ccx_id String, activity_type Nullable(String), score_pct Nullable(Float64)',
+            ('A','Quiz',60),('A','Lab',0),('M','Quiz',60),('Z','Quiz',60),
+            ('N','Quiz',60),('U','Quiz',60),('U',null,null))
+    expect:
+      format: sql
+      rows: |
+        select 'I' as institution_id, ccx_id, master_course, 'L2' as actor_id, readiness_score, readiness_status,
+          readiness_unavailable_reason, contributing_weight, quiz_status, 0 as quiz_sittings, 1 as quiz_activities,
+          quiz_weight, if(ccx_id='A',.6,null) as quiz_score, multiIf(ccx_id='A','contributed',ccx_id in ('N','U'),quiz_status,'no_observed_activity') as lab_status,
+          0 as lab_sittings, toUInt64(ccx_id='A') as lab_activities, if(ccx_id in ('A','U','N'),30.,null) as lab_weight,
+          if(ccx_id='A',0.,null) as lab_score, if(ccx_id in ('N','U'),quiz_status,'no_observed_activity') as practice_status, 0 as practice_sittings,
+          0 as practice_activities, if(ccx_id in ('A','U','N'),40.,null) as practice_weight, cast(null as Nullable(Float64)) as practice_score,
+          0 as observed_practice_correct_items, 0 as observed_practice_total_items, toDateTime64('2026-01-01 12:00:00.123456', 6, 'UTC') as readiness_refreshed_at
+        from values('ccx_id String, master_course String, readiness_score Nullable(Float64), readiness_status Nullable(String),
+          readiness_unavailable_reason Nullable(String), contributing_weight Float64, quiz_status String, quiz_weight Nullable(Float64)',
+          ('A','course-v1:O+Navy+R',.24,'At Risk',null,50,'contributed',20),
+          ('U','course-v1:O+Navy+R',null,null,'eligibility_unavailable',0,'eligibility_unavailable',20),
+          ('N','course-v1:O+Navy+R',null,null,'inventory_unavailable',0,'inventory_unavailable',20),
+          ('M','missing',null,null,'weight_unavailable',0,'weight_unavailable',null),
+          ('Z','zero',null,null,'zero_eligible_weight',0,'zero_weight',0))
+  - name: test_pss_readiness_distinguishes_unfinished_and_unresolved_practice
+    model: int_pss_readiness_evidence
+    given:
+      - input: ref('rpt_pss_activity_attempts')
+        format: sql
+        rows: |
+          select 'I' as institution_id, 'A' as ccx_id, 'M' as master_course, 'L' as actor_id, 'P' as subsection_block_id,
+            'Practice Exam' as activity_type, attempt_key, eligibility_status, is_eligible_practice,
+            cast(null as Nullable(UInt8)) as is_participation, toDateTime64('2026-11-01',6,'UTC') as attempted_at,
+            if(is_eligible_practice=1,toNullable(attempted_at),null) as attempt_finished_at,
+            isNotNull(attempt_finished_at) as is_finished, cast(null as Nullable(Float64)) as score_pct
+          from values('attempt_key String, eligibility_status String, is_eligible_practice Nullable(UInt8)',
+            ('started','unfinished_attempt',null),('unknown','unrecognized_mode',null),('done','approved',1))
+      - input: ref('int_pss_practice_attempt_totals')
+        format: sql
+        rows: |
+          select 'A' as ccx_id, 'L' as actor_id, 'done' as attempt_key, 0 as correct_items, 10 as total_items
+      - input: ref('rpt_pss_activity_scores_current')
+        format: sql
+        rows: |
+          select 'I' as institution_id, 'A' as ccx_id, 'M' as master_course, 'L' as actor_id, 'Q' as subsection_block_id,
+            'Quiz' as activity_type, toDateTime64('2026-11-01',6,'UTC') as score_observed_at, 60. as score_pct,
+            'agreement' as selection_rule, toUInt64(1) as native_grade_count, [('native','grade')] as selected_source_ids
+    expect:
+      format: sql
+      rows: |
+        select 'I' as institution_id, 'A' as ccx_id, 'M' as master_course, 'L' as actor_id, if(source_key='Q','Q','P') as subsection_block_id,
+          source_key, if(source_key='Q','current_score','sitting') as evidence_kind, if(source_key='Q','Quiz','Practice Exam') as activity_type,
+          if(source_key='Q',null,toDateTime64('2026-11-01',6,'UTC')) as started_at,
+          if(source_key in ('Q','done'),toDateTime64('2026-11-01',6,'UTC'),null) as observed_at, source_key='done' as finished,
+          eligible, if(source_key='Q',60.,null) as score_pct, if(source_key='Q','agreement',null) as selection_rule,
+          toUInt64(source_key='Q') as native_grade_count, cast([] as Array(String)) as selected_provider_attempt_keys,
+          if(source_key='done',0,null) as correct_items, if(source_key='done',10,null) as total_items
+        from values('source_key String, eligible Nullable(UInt8)',('started',0),('unknown',null),('done',1),('Q',null))
