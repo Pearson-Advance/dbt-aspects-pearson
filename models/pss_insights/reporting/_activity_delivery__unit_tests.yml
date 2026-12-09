@@ -31,33 +31,148 @@ unit_tests:
           ('A','partially_classified',1,'incomplete','identity_incomplete',3,1,null),('B','no_graded_subsections',0,'complete','empty',0,0,0),
           ('C','applicability_unavailable',0,'unavailable','resolved',1,0,1),('D','classified',1,'complete','resolved',2,0,2))
 
-  - name: test_pss_reporting_class_reconciliation
+  - name: test_pss_reporting_default_coverage_uses_native_attempt_gaps
     model: int_pss_reporting_class_coverage
-    description: Exact scope, publication, freshness, explicit flags and unlinked final candidates determine whether a class claim is usable.
+    description: Preserve each published class and its unresolved Final actors without treating event arrival as proof of complete history.
+    overrides:
+      vars:
+        pss_class_coverage_model: null
     given:
       - input: ref('int_pss_class_catalog_coverage')
         format: sql
         rows: |
-          select 'I' as institution_id, ccx_id, 'current' as snapshot_id,
-          if(ccx_id='partial','incomplete','complete') as catalog_status
-          from values('ccx_id String','verified','partial','unresolved','expired','wrong-publish','wrong-institution','conflict','untraceable')
-      - input: ref('pss_reporting_class_coverage_evidence')
+          select 'I' as institution_id, ccx_id, ccx_id as master_course, 'current' as snapshot_id, 'complete' as catalog_status
+          from values('ccx_id String', 'native', 'provider', 'no-events')
+      - input: ref('int_pss_reporting_attempt_gaps')
         format: sql
         rows: |
-          select if(ccx_id='wrong-institution','J','I') as institution_id, ccx_id,
-          if(ccx_id='wrong-publish','old','current') as snapshot_id, is_complete as final_attempts_complete,
-          1 as navigation_complete,'2026-01-01 00:00:00' as verified_at,
-          if(ccx_id='expired','2026-01-02','2099-01-01') as valid_until,
-          if(ccx_id='untraceable','','source') as evidence_ref
-          from values('ccx_id String,is_complete UInt8',('verified',1),('partial',1),('unresolved',1),('conflict',1),('conflict',0),
-          ('expired',1),('wrong-publish',1),('wrong-institution',1),('untraceable',1))
-      - input: ref('int_pss_reporting_unlinked_attempts')
+          select 'I' as institution_id, * from values('ccx_id String,activity_type String,provider String,actor_id String',
+          ('native','Practice Exam','measureup','practice'),
+          ('native','Final Exam','measureup','other-provider'),
+          ('native','Final Exam','native','native-learner'),
+          ('provider','Final Exam','native','other-provider'),
+          ('provider','Final Exam','measureup','learner'))
+      - input: ref('int_pss_grading_policy')
         format: sql
         rows: |
-          select 'I' as institution_id, ccx_id, 'learner' as actor_id, activity_type from values('ccx_id String,activity_type Nullable(String)',
-          ('verified','Quiz'),('unresolved',null))
+          select 'provider' as master_course, 'Final Exam' as activity_type, 'measureup_cut_score' as final_exam_pass_rule
     expect:
       format: sql
       rows: |
-        select 'I' as institution_id,ccx_id,'current' as snapshot_id,final_attempts_complete,if(ccx_id='unresolved',['learner'],[]) as unresolved_final_actors,1 as navigation_complete
-        from values('ccx_id String,final_attempts_complete UInt8',('verified',1),('partial',0),('unresolved',1),('conflict',0))
+        select 'I' as institution_id, ccx_id, 'current' as snapshot_id, false as final_attempts_complete,
+          multiIf(ccx_id='provider',['learner'],ccx_id='native',['native-learner'],[]) as unresolved_final_actors,
+          false as navigation_complete
+        from values('ccx_id String', 'native', 'provider', 'no-events')
+
+  - name: test_pss_delivery_shows_published_quiz_before_first_attempt
+    model: rpt_pss_class_activity_delivery
+    description: Published Quizzes include zero-attempt activities. Native completion follows every current licensed learner independently of whole-activity attempts.
+    given:
+      - input: ref('int_pss_class_catalog_coverage')
+        format: sql
+        rows: |
+          select ccx_id, 'I' as institution_id, 'M' as master_course, 'pub' as snapshot_id,
+                 'complete' as catalog_status, if(ccx_id='identity-gap','identity_incomplete','resolved') as roster_status,
+                 if(ccx_id in ('verified','pending'),toUInt64(1),null) as registered_actor_denominator,
+                 toUInt64(if(ccx_id in ('verified','pending'),1,2)) as resolved_registered_learners
+          from values('ccx_id String', 'verified', 'pending', 'all-observed', 'part-observed', 'identity-gap', 'native-complete', 'native-pending', 'native-unknown')
+      - input: ref('int_pss_activity_catalog')
+        format: sql
+        rows: |
+          select ccx_id, 'I' as institution_id, 'M' as master_course, 'pub' as snapshot_id,
+                 'q' as subsection_block_id, 'First Quiz' as subsection_name, multiIf(ccx_id='native-pending','Lab',ccx_id='pending','Final Exam','Quiz') as activity_type,
+                 1 as section_course_order, 1 as subsection_course_order, 1 as activity_sequence, true as in_latest_publish
+          from values('ccx_id String', 'verified', 'pending', 'all-observed', 'part-observed', 'identity-gap', 'native-complete', 'native-pending', 'native-unknown')
+      - input: ref('int_pss_reporting_roster')
+        format: sql
+        rows: |
+          select ccx_id, arrayJoin(if(ccx_id in ('verified','pending'),['learner'],['learner','second'])) as actor_id from values('ccx_id String', 'verified', 'pending', 'all-observed', 'part-observed', 'identity-gap', 'native-complete', 'native-pending', 'native-unknown')
+      - input: ref('int_pss_reconciled_attempt_coverage')
+        format: sql
+        rows: |
+          select 'I' as institution_id, 'pending' as ccx_id, 'pub' as snapshot_id, 'q' as subsection_block_id
+      - input: ref('int_pss_native_activity_completion')
+        format: sql
+        rows: |
+          select *, 'q' as subsection_block_id from values(
+            'institution_id String, ccx_id String, snapshot_id String, actor_id String, is_complete Nullable(UInt8)',
+            ('I','native-complete','pub','learner',1), ('I','native-complete','pub','second',1),
+            ('I','native-pending','pub','learner',null), ('I','native-pending','pub','second',0),
+            ('I','native-complete','older','learner',0), ('I','native-complete','pub','non-member',0),
+            ('other','native-pending','pub','second',1),
+            ('I','native-unknown','pub','learner',1), ('I','native-unknown','pub','second',null),
+            ('I','part-observed','pub','learner',1),
+            ('I','identity-gap','pub','learner',1), ('I','identity-gap','pub','second',1))
+      - input: ref('rpt_pss_activity_attempts')
+        format: sql
+        rows: |
+          select *, 'I' as institution_id, 'q' as subsection_block_id, cast(NULL as Nullable(Float64)) as score_pct
+          from values('ccx_id String, actor_id String, is_participation Nullable(UInt8)',
+            ('all-observed','learner',1), ('all-observed','second',1), ('all-observed','second',1),
+            ('part-observed','learner',1), ('part-observed','second',0), ('part-observed','non-member',1),
+            ('identity-gap','learner',1), ('identity-gap','second',1))
+      - input: ref('rpt_pss_activity_scores_current')
+        format: sql
+        rows: |
+          select '' as ccx_id, '' as institution_id, '' as subsection_block_id, '' as actor_id,
+                 cast(NULL as Nullable(Float64)) as score_pct where false
+      - input: ref('int_pss_reporting_attempt_gaps')
+        format: sql
+        rows: |
+          select 'verified' as ccx_id, 'I' as institution_id, '' as subsection_block_id, 'learner' as actor_id, 'Practice Exam' as activity_type
+      - input: ref('int_pss_reporting_coverage')
+        format: sql
+        rows: |
+          select 'verified' as ccx_id, 'I' as institution_id, 'q' as subsection_block_id, 'pub' as snapshot_id, true as full_history
+    expect:
+      format: sql
+      rows: |
+        select ccx_id, 'I' as institution_id, 'M' as master_course, 'pub' as snapshot_id,
+               'q' as subsection_block_id, 'First Quiz' as subsection_name, multiIf(ccx_id='native-pending','Lab',ccx_id='pending','Final Exam','Quiz') as activity_type,
+               1 as section_course_order, 1 as subsection_course_order, 1 as activity_sequence,
+               'complete' as catalog_status, if(ccx_id='identity-gap','identity_incomplete','resolved') as roster_status,
+               if(ccx_id in ('verified','pending'),toUInt64(1),null) as registered_learners,
+               toUInt64(if(ccx_id in ('verified','pending'),1,2)) as observed_registered_learners,
+               toUInt64(multiIf(ccx_id in ('all-observed','identity-gap'),2,ccx_id='part-observed',1,0)) as observed_attempted_learners, toUInt64(0) as unresolved_attempts,
+               false as has_unlinked_attempt, false as has_unresolved_participant,
+               ccx_id in ('verified','pending') as has_coverage_claim, multiIf(registered_learners is null,'roster_unverified',has_coverage_claim,'verified','telemetry_unverified') as participation_status,
+               has_coverage_claim as telemetry_complete, cast(NULL as Nullable(Float64)) as avg_score_pct,
+               cast(NULL as Nullable(Float64)) as avg_attempt_score_pct,
+               if(has_coverage_claim,toUInt64(0),NULL) as attempted_learners,
+               multiIf(ccx_id='native-complete',true,has_coverage_claim or ccx_id='native-pending',false,NULL) as delivery_complete,
+               multiIf(ccx_id='all-observed',true,ccx_id in ('verified','pending'),false,NULL) as all_observed_learners_attempted
+        from values('ccx_id String', 'verified', 'pending', 'all-observed', 'part-observed', 'identity-gap', 'native-complete', 'native-pending', 'native-unknown')
+
+  - name: test_pss_unlinked_measureup_sittings_only_affect_possible_activity_types
+    model: int_pss_reporting_unlinked_attempts
+    given:
+      - input: ref('int_pss_measureup_attempt_attribution')
+        format: sql
+        rows: |
+          select *, 'I' as institution_id, 'A' as ccx_id, 's' as actor_id,
+            if(exam_attempt_id in ('6','8'),'started','finished') as raw_state,
+            if(exam_attempt_id in ('7','9'),'certification','practice') as raw_mode,
+            '' as subsection_block_id, toDateTime64('2026-01-01 00:00:00',6,'UTC') as attempted_at
+          from values('exam_attempt_id String, master_course String, type_at_start Nullable(String), resolved_link_status String',
+            ('1','new',NULL,'unmapped_launch_block'),('2','new','Final Exam','unresolved_attempt'),
+            ('3','legacy',NULL,'unmapped_launch_block'),('4','new','Practice Exam','linked'),
+            ('5','new',NULL,'linked'),('6','new',null,'unmapped_launch_block'),('7','new',null,'unmapped_launch_block'),
+            ('8','legacy','Practice Exam','unresolved_attempt'),('9','legacy','Practice Exam','unresolved_attempt'))
+      - input: ref('int_pss_measureup_attempt_rules')
+        format: sql
+        rows: |
+          select * from values('master_course String, activity_type String,valid_rule Bool,participation UInt8,practice UInt8,required_state String,required_mode String',
+            ('legacy','Final Exam',true,1,0,'finished','certification'),('legacy','Quiz',false,1,0,'finished','practice'),
+            ('legacy','Lab',true,0,0,'finished','practice'),('legacy','Practice Exam',true,1,1,'started','practice'),
+            ('legacy','Practice Exam',true,1,0,'finished','certification'))
+      - input: ref('int_pss_reporting_roster')
+        format: sql
+        rows: select 'A' as ccx_id, 's' as actor_id
+    expect:
+      format: sql
+      rows: |
+        select *, 'I' as institution_id, 'A' as ccx_id, 's' as actor_id,
+          cast(null as Nullable(String)) as subsection_block_id, toDateTime64('2026-01-01 00:00:00',6,'UTC') as attempted_at
+        from values('exam_attempt_id String, activity_type String, may_affect_practice_score Bool',
+          ('1','Practice Exam',true),('3','Practice Exam',true),('3','Final Exam',false),('5','Practice Exam',true),
+          ('6','Practice Exam',false),('7','Practice Exam',false),('8','Practice Exam',true),('9','Practice Exam',false))

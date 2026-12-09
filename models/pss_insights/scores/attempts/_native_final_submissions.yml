@@ -1,0 +1,81 @@
+version: 2
+
+models:
+  - name: int_pss_native_final_submissions
+    description: >-
+      Restricted evidence from edx-proctoring timed and proctored exam submissions.
+      Requires an exact CCX registration and a published Final Exam applicable at the
+      recorded start. Conflicting ownership or timestamps withhold linkage.
+      Known non-Final submissions are excluded. Coverage consumers retain unresolved claims.
+      The four-hour refresh runs after the course structure refresh.
+
+unit_tests:
+  - name: test_pss_native_final_submissions_require_scoped_whole_exam_delivery
+    model: int_pss_native_final_submissions
+    given:
+      - input: ref('xapi_events_all_parsed')
+        format: sql
+        rows: |
+          select id as event_id, concat('ccx-v1:O+C+R+ccx@',class) as course_key,
+            actor as actor_id, concat('http://adlnet.gov/expapi/verbs/',verb) as verb_id,
+            concat('https://lms.test/xblock/', if(id='3','block-v1:O+C+R',
+              concat('ccx-block-v1:O+C+R+ccx@',if(id='8','2',class))), '+type@sequential+block@',subsection) as object_id,
+            concat('{"object":{"definition":{"type":"https://w3id.org/xapi/openedx/activity/',
+              mode, '"}},"context":{"contextActivities":{"grouping":[{"definition":{',
+              '"type":"http://adlnet.gov/expapi/activities/attempt","extensions":{',
+              '"http://id.tincanapi.com/extension/attempt-id":',attempt,',',
+              '"https://w3id.org/xapi/openedx/extension/attempt-started":"2026-03-10T09:00:00Z",',
+              '"https://w3id.org/xapi/openedx/extension/attempt-completed":"',finish,'"}}}]}}}') as event
+          from values('id String,class String,actor String,attempt String,verb String,mode String,subsection String,finish String',
+            ('1','1','learner','42','terminated','timed-assessment','F','2026-03-10T10:00:00Z'),
+            ('2','1','learner','42','terminated','timed-assessment','F','2026-03-10T10:00:00Z'),
+            ('3','1','learner','43','terminated','proctored-assessment','F','2026-03-10T11:00:00Z'),
+            ('4','1','learner','44','initialized','timed-assessment','F','2026-03-10T10:00:00Z'),
+            ('5','1','learner','45','terminated','practice-assessment','F','2026-03-10T10:00:00Z'),
+            ('6','1','staff','46','terminated','timed-assessment','F','2026-03-10T10:00:00Z'),
+            ('7','2','learner','47','terminated','timed-assessment','F','2026-03-10T10:00:00Z'),
+            ('8','1','learner','48','terminated','timed-assessment','F','2026-03-10T10:00:00Z'),
+            ('9','1','learner','49','terminated','timed-assessment','Q','2026-03-10T10:00:00Z'),
+            ('10','1','learner','50','terminated','timed-assessment','F','2026-03-10T10:00:00Z'),
+            ('11','1','learner','50','terminated','timed-assessment','F','2026-03-10T11:00:00Z'),
+            ('12','1','learner','51','terminated','timed-assessment','old','2026-03-10T10:00:00Z'),
+            ('13','1','learner','52','terminated','timed-assessment','F','2026-03-10T08:00:00Z'),
+            ('14','1','learner','53','terminated','timed-assessment','F','2026-03-10T10:00:00Z'),
+            ('15','1','other','53','terminated','timed-assessment','F','2026-03-10T10:00:00Z'),
+            ('16','1','learner','0','terminated','timed-assessment','F','2026-03-10T10:00:00Z'),
+            ('17','1','learner','42','terminated','assessment','F','2026-03-10T10:00:00Z'))
+      - input: ref('int_pss_class_scope')
+        format: sql
+        rows: select 'ccx-v1:O+C+R+ccx@1' as ccx_id,'course-v1:O+C+R' as master_course,'institution' as institution_id
+      - input: ref('int_pss_learner_class_context')
+        format: sql
+        rows: select 'ccx-v1:O+C+R+ccx@1' as ccx_id, arrayJoin(['learner','other']) as actor_id,toUInt8(1) as is_registered
+      - input: ref('int_pss_activity_type_history')
+        format: sql
+        rows: |
+          select 'ccx-v1:O+C+R+ccx@1' as ccx_id,concat('block-v1:O+C+R+type@sequential+block@',sub) as subsection_block_id,
+            'oldrev' as snapshot_id, toDateTime64('2026-01-01',6,'UTC') as valid_from,
+            if(sub='old',toDateTime64('2026-03-10T09:00:00',6,'UTC'),NULL) as valid_until,kind as activity_type
+          from values('sub String,kind String',('F','Final Exam'),('Q','Quiz'),('old','Final Exam'))
+      - input: ref('int_pss_activity_catalog')
+        format: sql
+        rows: |
+          select 'ccx-v1:O+C+R+ccx@1' as ccx_id,concat('block-v1:O+C+R+type@sequential+block@',sub) as subsection_block_id,
+            'newrev' as snapshot_id,true as in_latest_publish,kind as activity_type
+          from values('sub String,kind String',('F','Final Exam'),('Q','Quiz'),('old','Final Exam'))
+    expect:
+      format: sql
+      rows: |
+        select 'ccx-v1:O+C+R+ccx@1' as ccx_id,'institution' as institution_id,'course-v1:O+C+R' as master_course,
+          arrayJoin(if(id='53',['learner','other'],['learner'])) as actor_id,id as exam_attempt_id,
+          if(sub='',NULL,concat('block-v1:O+C+R+type@sequential+block@',sub)) as subsection_block_id,mode,
+          if(id in ('50','53'),NULL,toDateTime64('2026-03-10 09:00:00',6,'UTC')) as attempted_at,
+          if(id in ('50','53'),NULL,toDateTime64(concat('2026-03-10 ',end_time),6,'UTC')) as attempt_finished_at,
+          if(status='linked','oldrev',NULL) as attempt_catalog_snapshot_id,
+          if(sub='',NULL,'Final Exam') as catalog_activity_type,if(sub='',NULL,'newrev') as catalog_snapshot_id,
+          sub!='' as activity_in_latest_publish,status as linkage_status
+        from values('id String,sub String,mode String,end_time String,status String',
+          ('42','F','timed','10:00:00','linked'),('43','F','proctored','11:00:00','linked'),
+          ('48','','timed','10:00:00','invalid_subsection_scope'),('50','F','timed','00:00:00','conflicting_attempt'),
+          ('51','old','timed','10:00:00','activity_type_at_start_unavailable'),('52','F','timed','08:00:00','invalid_attempt_times'),
+          ('53','F','timed','00:00:00','conflicting_attempt'),('','F','timed','10:00:00','missing_attempt_identifier'))

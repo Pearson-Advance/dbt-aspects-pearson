@@ -1,0 +1,52 @@
+version: 2
+
+unit_tests:
+  - name: test_pss_native_activity_uses_current_visible_learner_state
+    model: int_pss_native_activity_completion
+    given:
+      - input: source('pss_event_sink', 'pss_learner_subsection_completion')
+        format: sql
+        rows: |
+          select * from values(
+            'ccx_id String, user_id UInt64, snapshot_id String, observed_at UInt64, subsection_block_ids Array(String), completed_subsection_block_ids Array(String)',
+            ('c', 1, 'pub', 1, ['quiz'], ['quiz']),
+            ('c', 1, 'pub', 2, ['quiz'], []),
+            ('c', 2, 'pub', 2, ['quiz'], ['quiz']),
+            ('c', 2, 'pub', 2, ['quiz'], ['quiz']),
+            ('c', 3, 'pub', 2, ['quiz'], ['quiz']),
+            ('c', 3, 'pub', 2, ['quiz'], []),
+            ('c', 4, 'old', 2, ['quiz'], ['quiz']),
+            ('c', 5, 'pub', 2, [], []),
+            ('elsewhere', 6, 'pub', 2, ['quiz'], ['quiz']),
+            ('c', 7, 'pub', 2, ['quiz'], ['other']),
+            ('c', 8, 'pub', 2, ['quiz'], ['quiz']),
+            ('c', 9, 'pub', 2, ['provider'], ['provider']),
+            ('c', 10, 'pub', 2, ['lab','final','practice','external-lab'], ['lab','final','practice','external-lab'])
+          )
+      - input: ref('int_pss_roster_evidence')
+        format: sql
+        rows: |
+          select 'c' as ccx_id, toString(number) as lms_user_id, concat('actor', toString(number)) as actor_id,
+                 'resolved' as identity_status, number != 8 as is_registered
+          from numbers(1, 10)
+      - input: ref('int_pss_activity_catalog')
+        format: sql
+        rows: |
+          select 'inst' as institution_id, 'c' as ccx_id, 'master' as master_course, 'pub' as snapshot_id,
+                 subsection_block_id, activity_type, true as in_latest_publish
+          from values('subsection_block_id String, activity_type String',
+                      ('quiz','Quiz'), ('provider','Quiz'), ('lab','Lab'), ('final','Final Exam'),
+                      ('practice','Practice Exam'), ('external-lab','Lab'))
+      - input: ref('int_pss_subsection_assignments')
+        format: sql
+        rows: |
+          select 'master' as master_course, 'pub' as snapshot_id, arrayJoin(['quiz','provider','lab','final','practice','external-lab']) as subsection_block_id,
+                 1 as problem_count, toUInt32(subsection_block_id in ('provider','practice')) as lti_consumer_count,
+                 toUInt32(subsection_block_id = 'external-lab') as skillable_xblock_count
+    expect:
+      format: sql
+      rows: |
+        select 'inst' as institution_id, 'c' as ccx_id, 'pub' as snapshot_id, subsection_block_id,
+               actor_id, is_complete
+        from values('subsection_block_id String, actor_id String, is_complete Nullable(UInt8)',
+                    ('quiz','actor1',0), ('quiz','actor2',1), ('lab','actor10',1))

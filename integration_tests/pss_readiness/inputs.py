@@ -120,7 +120,7 @@ def practice_items(f, attempt_id, groups):
                     source_id=str(attempt_id * 10000 + sub * 100 + position),
                     question_id=item,
                     subdomain_attempt_id=sub_attempt,
-                    status="answered",
+                    status="pass" if position < correct else "fail",
                     score="1" if position < correct else "0",
                 )
             )
@@ -225,25 +225,6 @@ def configure_readiness(f):
                 is_qualifying_final=0,
             )
             for t, m in [("Practice Exam", "certification"), ("Lab", "practice")]
-        ],
-    )
-    f.insert(
-        "reporting.pss_readiness_history_coverage",
-        [
-            dict(
-                institution_id="1",
-                ccx_id=ccx,
-                actor_id=actor,
-                snapshot_id=SNAPSHOT,
-                activity_type=t,
-                coverage_start="",
-                coverage_end="",
-                verified_at="2026-11-21 00:00:00",
-                valid_until="2099-01-01 00:00:00",
-                evidence_ref="synthetic-reconciliation",
-            )
-            for ccx, actor in [(CLASS_A, ACTOR), (CLASS_B, ACTOR), (CLASS_A, OTHER)]
-            for t in TYPES
         ],
     )
     f.insert(

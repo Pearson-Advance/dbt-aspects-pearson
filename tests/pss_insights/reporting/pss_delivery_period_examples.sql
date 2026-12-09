@@ -130,11 +130,12 @@ with
             'A' as ccx_id,
             '1' as actor_id,
             toNullable('unlinked') as subsection_block_id,
-            toDateTime('2026-02-20', 'UTC') as attempted_at
+            toDateTime('2026-02-20', 'UTC') as attempted_at,
+            'Lab' as activity_type
         union all
-        select 'I', 'A', '2', null, toDateTime('2026-03-01', 'UTC')
+        select 'I', 'A', '2', null, toDateTime('2026-03-01', 'UTC'), 'Lab'
         union all
-        select 'I', 'A', '1', 'partial', toDateTime('2026-02-10', 'UTC')
+        select 'I', 'A', '1', 'partial', toDateTime('2026-02-10', 'UTC'), 'Quiz'
     ),
     access_rows as (
         select *
@@ -149,6 +150,24 @@ with
                 ('I', 'E')
             )
     ),
+    current_completion as (
+        select distinct
+            'I' as institution_id,
+            ccx_id,
+            'v' as snapshot_id,
+            'never' as subsection_block_id,
+            actor_id,
+            toNullable(toUInt8(1)) as is_complete
+        from member_examples
+        where ccx_id = 'A'
+    ),
+    current_attempt_coverage as (
+        select
+            'I' as institution_id,
+            'A' as ccx_id,
+            'v' as snapshot_id,
+            'missing' as subsection_block_id
+    ),
     period_results as (
         {{
             pss_activity_delivery_query(
@@ -162,6 +181,8 @@ with
                 "toDateTime('2026-03-01', 'UTC')",
                 "access_rows",
                 "unlinked_rows",
+                "current_completion",
+                "current_attempt_coverage",
             )
         }}
     ),
@@ -174,6 +195,7 @@ with
             observed_attempted_learners,
             attempted_learners,
             delivery_complete,
+            all_observed_learners_attempted,
             avg_score_pct,
             avg_attempt_score_pct
         from period_results
@@ -183,16 +205,16 @@ with
         from
         values
             (
-                'ccx_id String, subsection_block_id String, activity_sequence UInt64, registered_learners Nullable(UInt64), observed_attempted_learners UInt64, attempted_learners Nullable(UInt64), delivery_complete Nullable(UInt8), avg_score_pct Nullable(Float64), avg_attempt_score_pct Nullable(Float64)',
-                ('A', 'never', 1, 2, 0, 0, 0, null, null),
-                ('A', 'unlinked', 7, 2, 0, null, null, null, null),
-                ('A', 'missing', 2, 2, 1, null, null, null, 0),
-                ('A', 'partial', 3, 2, 1, 1, 0, 40, 30),
-                ('A', 'all', 4, 2, 2, 2, 1, null, 80),
-                ('B', 'empty', 1, 0, 0, 0, null, null, null),
-                ('A', 'unknown', 5, 2, 0, null, null, null, null),
-                ('A', 'timeless', 6, 2, 0, null, null, null, null),
-                ('C', 'partial-roster', 1, null, 2, null, null, null, 75)
+                'ccx_id String, subsection_block_id String, activity_sequence UInt64, registered_learners Nullable(UInt64), observed_attempted_learners UInt64, attempted_learners Nullable(UInt64), delivery_complete Nullable(UInt8), all_observed_learners_attempted Nullable(UInt8), avg_score_pct Nullable(Float64), avg_attempt_score_pct Nullable(Float64)',
+                ('A', 'never', 1, 2, 0, 0, 0, 0, null, null),
+                ('A', 'unlinked', 7, 2, 0, null, null, null, null, null),
+                ('A', 'missing', 2, 2, 1, null, null, null, null, 0),
+                ('A', 'partial', 3, 2, 1, 1, 0, 0, 40, 30),
+                ('A', 'all', 4, 2, 2, 2, 1, 1, null, 80),
+                ('B', 'empty', 1, 0, 0, 0, null, null, null, null),
+                ('A', 'unknown', 5, 2, 0, null, null, null, null, null),
+                ('A', 'timeless', 6, 2, 0, null, null, null, null, null),
+                ('C', 'partial-roster', 1, null, 2, null, null, null, null, 75)
             )
     )
 select *

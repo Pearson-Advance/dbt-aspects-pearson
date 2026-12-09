@@ -28,8 +28,13 @@ select
     a.attempted_at as started_at,
     a.attempt_finished_at as observed_at,
     a.is_finished as finished,
-    if(
-        a.activity_type = 'Practice Exam', a.is_eligible_practice, a.is_participation
+    multiIf(
+        a.activity_type = 'Practice Exam'
+        and a.eligibility_status = 'unfinished_attempt',
+        toUInt8(0),
+        a.activity_type = 'Practice Exam',
+        a.is_eligible_practice,
+        a.is_participation
     ) as eligible,
     a.score_pct as score_pct,
     cast(null as Nullable(String)) as selection_rule,

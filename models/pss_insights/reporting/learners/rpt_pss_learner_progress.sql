@@ -49,6 +49,7 @@ select
     n.observed_visited_unit_count as observed_visited_unit_count,
     n.visited_unit_count as visited_unit_count,
     n.content_progress as content_progress,
+    if(empty(rd.actor_id), null, rd.readiness_refreshed_at) as readiness_refreshed_at,
     rd.readiness_score as readiness_score,
     nullIf(rd.readiness_status, '') as readiness_status,
     if(

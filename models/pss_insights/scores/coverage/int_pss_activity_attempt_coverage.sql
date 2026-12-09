@@ -10,14 +10,22 @@ with
             parseDateTime64BestEffortOrNull(coverage_end, 6, 'UTC') as ends_at,
             parseDateTime64BestEffortOrNull(verified_at, 6, 'UTC') as checked_at
         from
-            {{
-                ref(
-                    var(
-                        "pss_attempt_coverage_evidence_model",
-                        "pss_attempt_coverage_evidence",
+            (
+                {{
+                    pss_optional_input(
+                        var("pss_attempt_coverage_evidence_model", none),
+                        {
+                            "ccx_id": "String",
+                            "subsection_block_id": "String",
+                            "snapshot_id": "String",
+                            "coverage_start": "String",
+                            "coverage_end": "String",
+                            "verified_at": "String",
+                            "evidence_ref": "String",
+                        },
                     )
-                )
-            }}
+                }}
+            )
         where notEmpty(trim(ifNull(evidence_ref, '')))
     ),
     eligible as (

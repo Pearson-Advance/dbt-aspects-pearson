@@ -6,6 +6,8 @@
         refreshable={
             "interval": "EVERY 4 HOUR",
             "depends_on": [
+                target.schema
+                ~ "_pss_restricted.int_pss_reporting_unlinked_attempts_mv",
                 target.schema ~ ".rpt_pss_practice_subdomain_results_mv",
                 target.schema ~ ".rpt_pss_activity_attempts_mv",
             ],

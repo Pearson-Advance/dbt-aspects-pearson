@@ -9,38 +9,19 @@
     catalogs,
     delivery,
     reporting_date,
-    practice_ranks,
-    history_coverage,
-    unlinked_attempts
+    practice_ranks
 ) %}
     with
-        certified_practice_members as (
-            select distinct h.institution_id, h.ccx_id, h.actor_id, 1 as covered
-            from {{ history_coverage }} as h
-            inner join
-                {{ catalogs }} as k
-                on h.institution_id = k.institution_id
-                and h.ccx_id = k.ccx_id
-                and h.snapshot_id = k.snapshot_id
-            where h.activity_type = 'Practice Exam' and h.full_history
-        ),
         learner_totals as (
             select
                 l.ccx_id as ccx_id,
                 l.institution_id as institution_id,
                 l.master_course as master_course,
                 count() as observed_registered_learners,
-                countIf(ifNull(h.covered, 0) = 0) as uncertified_practice_learners,
+                minOrNull(l.readiness_refreshed_at) as readiness_refreshed_at,
                 countIf(
                     ifNull(r.ranking_status, '')
                     not in ('ranked', 'no_observed_practice', 'zero_eligible_items')
-                    or (l.institution_id, l.ccx_id, l.actor_id) in (
-                        select institution_id, ccx_id, actor_id
-                        from {{ unlinked_attempts }}
-                        where
-                            empty(ifNull(activity_type, ''))
-                            or activity_type = 'Practice Exam'
-                    )
                 ) as unresolved_practice_learners,
                 countIf(l.readiness_status = 'On Target') as on_target,
                 countIf(l.readiness_status = 'Borderline') as borderline,
@@ -85,11 +66,6 @@
                 and r.master_course = l.master_course
                 and r.ccx_id = l.ccx_id
                 and r.actor_id = l.actor_id
-            left join
-                certified_practice_members as h
-                on h.institution_id = l.institution_id
-                and h.ccx_id = l.ccx_id
-                and h.actor_id = l.actor_id
             group by l.ccx_id, l.institution_id, l.master_course
         ),
         -- Pool item counts by provider identity before ranking. Learner rankings
@@ -154,7 +130,9 @@
                 d.master_course as master_course,
                 count() as listed,
                 count(d.delivery_complete) as evaluated,
-                countIf(d.delivery_complete = 1) as completed
+                countIf(d.delivery_complete = 1) as completed,
+                count(d.all_observed_learners_attempted) as observed_attempts_evaluated,
+                countIf(d.all_observed_learners_attempted = 1) as observed_completed
             from {{ delivery }} as d
             group by d.ccx_id, d.institution_id, d.master_course
         ),
@@ -186,27 +164,22 @@
                     k.registered_actor_denominator,
                     null
                 ) as registered_learners,
+                if(
+                    roster_status = 'resolved'
+                    and registered_source_learners = observed_registered_learners,
+                    observed_registered_learners,
+                    registered_learners
+                ) as delivery_roster_size,
+                l.readiness_refreshed_at as readiness_refreshed_at,
                 coalesce(l.on_target, 0) as on_target,
                 coalesce(l.borderline, 0) as borderline,
                 coalesce(l.at_risk, 0) as at_risk,
                 on_target + borderline + at_risk as readiness_available,
                 observed_registered_learners
                 - readiness_available as readiness_unavailable,
-                if(
-                    registered_learners is not null,
-                    on_target / nullIf(readiness_available, 0),
-                    null
-                ) as pct_on_target,
-                if(
-                    registered_learners is not null,
-                    borderline / nullIf(readiness_available, 0),
-                    null
-                ) as pct_borderline,
-                if(
-                    registered_learners is not null,
-                    at_risk / nullIf(readiness_available, 0),
-                    null
-                ) as pct_at_risk,
+                on_target / nullIf(readiness_available, 0) as pct_on_target,
+                borderline / nullIf(readiness_available, 0) as pct_borderline,
+                at_risk / nullIf(readiness_available, 0) as pct_at_risk,
                 l.avg_course_grade as avg_course_grade,
                 coalesce(l.course_grade_learners, 0) as course_grade_learners,
                 l.avg_content_progress as avg_content_progress,
@@ -217,18 +190,12 @@
                 l.avg_final_exam_score as avg_final_exam_score,
                 l.low_score_types as low_score_types,
                 multiIf(
-                    registered_learners is null,
-                    'roster_unverified',
                     registered_learners = 0,
                     'empty_roster',
-                    catalog_status != 'complete',
-                    'inventory_unavailable',
                     l.unresolved_practice_learners > 0 or w.unresolved_buckets > 0,
                     'eligibility_or_item_unavailable',
-                    l.uncertified_practice_learners > 0,
-                    'practice_history_unverified',
                     tupleElement(w.result, 4) is null,
-                    'no_eligible_items',
+                    'no_observed_items',
                     'ranked'
                 ) as weakest_practice_status,
                 if(
@@ -262,9 +229,16 @@
                 if(
                     catalog_status = 'complete', known_published_activities, null
                 ) as total_activities,
+                if(
+                    coalesce(d.observed_attempts_evaluated, 0) = coalesce(d.listed, 0),
+                    coalesce(d.observed_completed, 0),
+                    null
+                ) as activities_attempted_by_all_observed_learners,
+                coalesce(d.listed, 0)
+                - coalesce(d.evaluated, 0) as activities_with_unknown_completion,
                 {{
                     pss_completed_activities(
-                        "registered_learners",
+                        "delivery_roster_size",
                         "total_activities",
                         "d.listed",
                         "d.evaluated",
@@ -296,7 +270,7 @@
             where c.class_scope_status = 'in_scope'
         )
     select
-        s.* except (low_score_types),
+        s.* except (low_score_types, delivery_roster_size),
         multiIf(
             s.pct_on_target is null,
             null,

@@ -24,6 +24,14 @@ with
             countIf(
                 is_registered is null and identity_status != 'class_key_mismatch'
             ) as registration_policy_pending,
+            countIf(
+                is_registered is null
+                and identity_status != 'class_key_mismatch'
+                and notEmpty(enrollment_states)
+                and arrayAll(
+                    state -> state in ('Inactive', 'Expired'), enrollment_states
+                )
+            ) as inactive_policy_records,
             countIf(lms_user_id is not null) as licensed_source_learners,
             countIf(
                 lms_user_id is not null and has(enrollment_states, 'Active')
@@ -50,16 +58,22 @@ with
             ifNull(p.pending_invitations, 0) as pending_invitations,
             ifNull(p.missing_user_records, 0) as missing_user_records,
             ifNull(p.scope_mismatch_records, 0) as scope_mismatch_records,
-            ifNull(p.registration_policy_pending, 0) as registration_policy_pending,
+            toUInt64(
+                ifNull(p.registration_policy_pending, 0)
+                - if(s.roster_matches = 1, ifNull(p.inactive_policy_records, 0), 0)
+            ) as registration_policy_pending,
+            notEmpty(ifNull(s.ccx_id, '')) as has_snapshot,
+            ifNull(s.roster_matches, false) as roster_matches,
             ifNull(p.licensed_source_learners, 0) as licensed_source_learners,
             ifNull(p.learners_with_active_state, 0) as learners_with_active_state,
             ifNull(p.learners_with_inactive_state, 0) as learners_with_inactive_state,
             ifNull(p.learners_with_expired_state, 0) as learners_with_expired_state
         from {{ ref("int_pss_class_context") }} as c
         left join per_class as p on c.ccx_id = p.ccx_id
+        left join {{ ref("int_pss_class_reconciliation") }} as s on c.ccx_id = s.ccx_id
     )
 select
-    * except (scope_known),
+    * except (scope_known, has_snapshot, roster_matches),
     multiIf(
         not scope_known,
         'class_scope_unavailable',
@@ -67,6 +81,8 @@ select
         'class_key_mismatch',
         missing_user_records > 0 or unresolved_registered_learners > 0,
         'identity_incomplete',
+        has_snapshot and not roster_matches,
+        'reconciliation_mismatch',
         registration_policy_pending > 0,
         'registration_policy_pending',
         registered_source_learners > 0,
@@ -75,10 +91,14 @@ select
         'pending_only',
         'empty'
     ) as roster_status,
-    ifNull(
-        toString(attestation_expiry, 'UTC') = '{{ expiry }}'
-        and now('UTC') < attestation_expiry,
-        false
+    roster_matches
+    or (
+        not has_snapshot
+        and ifNull(
+            toString(attestation_expiry, 'UTC') = '{{ expiry }}'
+            and now('UTC') < attestation_expiry,
+            false
+        )
     ) as source_reconciled,
     if(
         source_reconciled = 1

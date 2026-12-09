@@ -37,17 +37,17 @@ with
             a.attempted_at as attempted_at,
             a.version_status as version_status,
             a.is_finished as is_finished,
-            coalesce(
-                nullIf(JSONExtractString('{{ encoded }}', a.master_course), ''),
-                'binary_only'
-            ) as item_rule,
+            nullIf(
+                JSONExtractString('{{ encoded }}', a.master_course), ''
+            ) as configured_item_rule,
+            coalesce(configured_item_rule, 'all_exported') as item_rule,
             q.source_result_id as source_result_id,
             q.question_id as question_id,
             q.linkage_status as linkage_status,
             q.source_result_count as source_result_count,
             q.source_score as source_score,
             q.provider_score as observed_score,
-            lowerUTF8(trimBoth(ifNull(q.provider_status, ''))) as provider_status,
+            {{ pss_measureup_question_status("q.provider_status") }} as provider_status,
             nullIf(d.exam_domain_id, '') as source_domain_id,
             nullIf(s.exam_subdomain_id, '') as source_subdomain_id,
             nullIf(dc.source_id, '') as catalog_domain,
@@ -75,7 +75,8 @@ with
             ) as branch_status,
             -- A missing question catalog does not erase a unique observed answer.
             -- Only verified, consistent objective identities enter the ranking.
-            a.version_status = 'verified'
+            -- The provider's passing mark does not identify a question's objective.
+            a.version_status in ('verified', 'invalid_version_mark')
             and branch_status = 'verified'
             and (
                 empty(ifNull(source_result_id, '')) or item_catalog_status = 'verified'
@@ -116,6 +117,8 @@ select
     item_rule,
     nullIf(source_result_id, '') as result_id,
     nullIf(question_id, '') as item_id,
+    source_domain_id as observed_domain_id,
+    source_subdomain_id as observed_subdomain_id,
     if(objective_verified, domain_name, null) as objective_domain_name,
     if(objective_verified, subdomain_name, null) as objective_subdomain_name,
     if(objective_verified, source_domain_id, null) as domain_id,
@@ -125,31 +128,30 @@ select
         'missing_item_evidence',
         source_result_count != 1
         or linkage_status != 'linked'
-        or provider_status not in ('answered', 'unanswered')
+        or provider_status not in ('pass', 'fail', 'unanswered')
+        or (provider_status in ('pass', 'fail') and source_score is null)
         or branch_status = 'conflicting',
         'unresolved_item',
-        not is_finished and item_rule = 'binary_only',
+        not is_finished and configured_item_rule is null,
         'item_policy_required',
         (
             source_score is not null
-            and (observed_score is null or observed_score < 0 or observed_score > 1)
+            and (
+                observed_score is null
+                or not isFinite(observed_score)
+                or observed_score < 0
+                or observed_score > 1
+            )
         )
-        or (provider_status = 'unanswered' and observed_score > 0),
+        or (provider_status = 'unanswered' and observed_score > 0)
+        or (provider_status = 'pass' and observed_score = 0)
+        or (provider_status = 'fail' and observed_score = 1),
         'invalid_score',
-        isNull(source_score) or provider_status = 'unanswered',
-        multiIf(
-            item_rule = 'all_exported',
-            'incorrect',
-            item_rule = 'scored_only',
-            'excluded',
-            'item_policy_required'
-        ),
+        item_rule = 'scored_only'
+        and (source_score is null or provider_status = 'unanswered'),
+        'excluded',
         observed_score = 1,
         'correct',
-        observed_score = 0,
-        'incorrect',
-        item_rule in ('all_exported', 'scored_only'),
-        'incorrect',
-        'item_policy_required'
+        'incorrect'
     ) as item_outcome
 from raw

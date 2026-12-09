@@ -32,8 +32,9 @@ models:
   - name: int_pss_quiz_problem_objectives
     description: >-
       One row per scoped master, observed course export time and problem in that export.
-      The tag and top-level parent dictionaries are read as of the export, using the
-      currently approved scope for that master. The persisted four-hour refresh waits
+      Source tags use the native taxonomy/tag dictionaries as of the export. Named
+      source tags are available for every master without mapping or configuration.
+      Formal objective keys use the existing approved scope for that master. The persisted four-hour refresh waits
       for int_pss_course_tag_captures_mv. A missing course/problem row provides no
       mapping evidence. Consumers must check mapping_status before using objective_keys.
       Empty objective_keys with observed status means the export had zero approved
@@ -44,6 +45,23 @@ models:
       - dbt_utils.unique_combination_of_columns:
           combination_of_columns: [master_course, observed_at, problem_block_id]
     columns:
+      - name: source_tags
+        description: >-
+          Distinct assignments in the published tag array, including each taxonomy ID
+          and name, tag ID and name, immediate parent ID and name, external tag ID,
+          and full native lineage in that order. A root has parent ID zero. Unknown
+          identifiers and labels use zero and the empty string. A tag from another
+          taxonomy retains its own namespace. The dashboard can filter by taxonomy;
+          item points do not imply an allocation to any of the tags. Join the
+          authorized CCX and Quiz publication before exposing learner responses.
+      - name: source_tags_status
+        description: >-
+          An observed empty array clears earlier assignments. Missing, ambiguous
+          or contradictory source rows retain their reason. A missing dictionary
+          entry keeps the observed tag ID with tag_dictionary_unavailable.
+        data_tests:
+          - accepted_values:
+              values: [observed, tag_dictionary_unavailable, ambiguous_capture, conflicting_payload, tags_unavailable]
       - name: mapping_status
         data_tests:
           - accepted_values:

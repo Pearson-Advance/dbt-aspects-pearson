@@ -111,7 +111,7 @@ with
             mapped,
             item_key,
             result_status,
-            item_outcome,
+            {{ pss_measureup_question_status("item_outcome") }} as question_status,
             provider_item_score
         from provider_items
         union all
@@ -124,7 +124,7 @@ with
             mapped,
             '',
             'empty_provider_branch',
-            null,
+            '',
             null
         from empty_branches
     ),
@@ -168,9 +168,12 @@ with
                 scoring_rule != 'binary_0_1',
                 'rule_unapproved',
                 i.result_status != 'provider_score_observed'
-                or lowerUTF8(trim(ifNull(i.item_outcome, ''))) != 'answered'
                 or i.provider_item_score is null
-                or i.provider_item_score not in (0, 1),
+                or i.provider_item_score not in (0, 1)
+                or not (
+                    (i.question_status = 'pass' and i.provider_item_score = 1)
+                    or (i.question_status = 'fail' and i.provider_item_score = 0)
+                ),
                 'item_outcome_unavailable',
                 'scored'
             ) as item_status,
@@ -222,14 +225,17 @@ with
             nullIf(toString(objective .3), '0') as subdomain_id,
             nullIf(objective .4, '') as domain_name,
             nullIf(objective .5, '') as subdomain_name,
-            JSONExtractString(
-                '{{ config_json }}', master_course, 'native'
+            coalesce(
+                nullIf(
+                    JSONExtractString('{{ config_json }}', master_course, 'native'), ''
+                ),
+                'single_objective'
             ) as scoring_rule,
             multiIf(
                 mapping_status != 'mapped',
                 mapping_status,
-                scoring_rule != 'equal_points',
-                'rule_unapproved',
+                scoring_rule = 'single_objective' and length(objective_keys) != 1,
+                'multiple_objectives_unallocated',
                 earned_points is null
                 or possible_points is null
                 or possible_points <= 0

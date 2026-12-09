@@ -65,15 +65,12 @@ unit_tests:
   - name: test_pss_publish_replay_cannot_promote_an_old_revision
     model: int_pss_assignment_publications
     given:
-      - input: ref('int_pss_master_course_scope')
-        format: sql
-        rows: |
-          select * from values('master_course String', ('A'),('B'),('C'),('D'),('E'),('F'))
       - input: source('pss_event_sink','pss_subsection_assignment_types')
         format: sql
         rows: |
-          select *, cast(if(course_key='D' and time_last_dumped='2026-11-30',[('changed',1,2)],[]) as Array(Tuple(subsection_block_id String,section_order UInt32,subsection_order UInt32))) as subsections
-          from values('course_key String, published_at String, time_last_dumped String, head_confirmed_at Nullable(String), snapshot_id String',
+          select concat('course-v1:', k, '+C+R') as course_key, published_at, time_last_dumped, head_confirmed_at, snapshot_id,
+                 cast(if(k='D' and time_last_dumped='2026-11-30',[('changed',1,2)],[]) as Array(Tuple(subsection_block_id String,section_order UInt32,subsection_order UInt32))) as subsections
+          from values('k String, published_at String, time_last_dumped String, head_confirmed_at Nullable(String), snapshot_id String',
              ('A','2026-11-01','2026-11-01','2026-11-01','old'),('A','2026-11-01','2026-11-30',null,'old'),
              ('A','2026-11-10','2026-11-10',null,'new'),('B','2026-11-11','2026-11-11','2026-11-11','one'),
              ('B','2026-11-11','2026-11-11','2026-11-11','two'),
@@ -84,11 +81,11 @@ unit_tests:
     expect:
       format: sql
       rows: |
-        select master_course, parseDateTime64BestEffortOrNull(date,6,'UTC') as published_time,
+        select concat('course-v1:', k, '+C+R') as master_course, parseDateTime64BestEffortOrNull(date,6,'UTC') as published_time,
            parseDateTime64BestEffortOrNull(confirmed,6,'UTC') as head_confirmed_at, id as snapshot_id,
            cast([] as Array(Tuple(subsection_block_id String,section_order UInt32,subsection_order UInt32))) as subsections,
            status as snapshot_status, latest as is_latest
-        from values('master_course String, date Nullable(String), confirmed Nullable(String), id String, status String, latest UInt8',
+        from values('k String, date Nullable(String), confirmed Nullable(String), id String, status String, latest UInt8',
           ('A','2026-11-01','2026-11-01','old','observed',0),('A','2026-11-10',null,'new','observed',1),
           ('B','2026-11-11','2026-11-11','','conflicting_publication',1),
           ('C','2026-11-12','2026-11-12','','conflicting_publication',0),('C','2026-11-13','2026-11-13','','conflicting_publication',1),
@@ -127,29 +124,61 @@ unit_tests:
           ('A','newer_course_overview'),('B','unconfirmed_publication'),('C','structure_disagrees'),
           ('D','missing_publication'),('E','observed'))
 
-  - name: test_pss_stale_class_rules_withhold_master_inheritance
+  - name: test_pss_new_ccx_inherits_visible_quiz_without_manual_configuration
     model: int_pss_class_publication_applicability
+    overrides:
+      vars: {pss_class_applicability_model: null}
     given:
       - input: ref('int_pss_class_scope')
         format: sql
         rows: |
-          select n as ccx_id, 'M' as master_course from values('n String',('A'),('B'),('C'),('D'))
+          select 'course-v1:O+C+R' as master_course, 'ccx-v1:O+C+R+ccx@1' as ccx_id
       - input: ref('int_pss_assignment_publications')
         format: sql
         rows: |
-          select 'M' as master_course, 'v2' as snapshot_id, 'observed' as snapshot_status,
+          select 'course-v1:O+C+R' as master_course, 'v1' as snapshot_id, 1 as published_time, 'observed' as snapshot_status,
             cast([tuple('quiz')] as Array(Tuple(subsection_block_id String))) as subsections
-      - input: ref('pss_curriculum_applicability')
+      - input: source('pss_event_sink', 'pss_ccx_visible_subsections')
         format: sql
         rows: |
+          select 'course-v1:O+C+R' as course_key, 'ccx-v1:O+C+R+ccx@1' as ccx_id, 'v1' as snapshot_id,
+            toDateTime64('2026-01-01',6,'UTC') as observed_at, ['quiz'] as subsection_block_ids
+    expect:
+      format: sql
+      rows: |
+        select 'ccx-v1:O+C+R+ccx@1' as ccx_id, 'course-v1:O+C+R' as master_course, 'v1' as snapshot_id,
+          'include_subsection' as scope_rule, ['quiz'] as allowed_subsections
+
+  - name: test_pss_stale_class_rules_withhold_master_inheritance
+    model: int_pss_class_publication_applicability
+    overrides:
+      macros:
+        pss_optional_input: |
           select 'M' as master_course, * from values('ccx_id String,snapshot_id String,rule String,subsection_block_id String',
             ('','','inherit_master',''),('B','v1','empty',''),('C','v2','include_subsection','gone'),('D','v2','include_subsection','quiz'))
+    given:
+      - input: ref('int_pss_class_scope')
+        format: sql
+        rows: |
+          select n as ccx_id, 'M' as master_course from values('n String',('A'),('B'),('C'),('D'),('E'),('F'),('G'))
+      - input: ref('int_pss_assignment_publications')
+        format: sql
+        rows: |
+          select 'M' as master_course, 'v2' as snapshot_id, 2 as published_time, 'observed' as snapshot_status,
+            cast([tuple('quiz')] as Array(Tuple(subsection_block_id String))) as subsections
+      - input: source('pss_event_sink', 'pss_ccx_visible_subsections')
+        format: sql
+        rows: |
+          select 'M' as course_key, * from values('ccx_id String,snapshot_id String,observed_at UInt64,subsection_block_ids Array(String)',
+            ('D','v2',1,[]),('E','v2',1,['quiz']),('F','v2',1,['quiz']),('F','v2',2,[]),
+            ('G','v2',1,['quiz']),('G','v2',1,[]))
     expect:
       format: sql
       rows: |
         select ccx_id,'M' as master_course,'v2' as snapshot_id,scope_rule, allowed_subsections
         from values('ccx_id String, scope_rule String, allowed_subsections Array(String)',
-          ('A','inherit_master',[]),('C','invalid_applicability',['gone']),('D','include_subsection',['quiz']))
+          ('A','inherit_master',[]),('C','invalid_applicability',['gone']),('D','empty',[]),
+          ('E','include_subsection',['quiz']),('F','empty',[]),('G','invalid_applicability',[]))
 
   - name: test_pss_conflict_exposes_current_graded_subsection_gap
     model: int_pss_activity_type_coverage
@@ -184,3 +213,75 @@ unit_tests:
            if(current,null,0) as skillable_xblock_count, if(current,null,0) as other_component_count,
            if(current,'assignment_type_unavailable','classified') as coverage_status
         from values('id String, current UInt8',('still_present',1),('removed',0))
+
+  - name: test_pss_grading_names_without_master_configuration
+    model: int_pss_subsection_assignments
+    given:
+      - input: ref('int_pss_assignment_publications')
+        format: sql
+        rows: |
+          select 'master' as master_course, 'v1' as snapshot_id, 'observed' as snapshot_status,
+                 1 as is_latest, toDateTime64('2026-01-01',6,'UTC') as published_time,
+                 cast(arrayMap(n -> tuple(n,n,1,n,'s','Section',1,1,1,0,0,0),
+                      ['Quiz','Lab','Practice Exam','Final Exam','Checkpoint','Homework']),
+                      'Array(Tuple(subsection_block_id String,assignment_type String,graded UInt8,subsection_name String,section_block_id String,section_name String,section_order UInt32,subsection_order UInt32,problem_count UInt32,lti_consumer_count UInt32,skillable_xblock_count UInt32,other_component_count UInt32))') as subsections
+      - input: ref('int_pss_assignment_type_overrides')
+        format: sql
+        rows: |
+          select * from values('master_course String, assignment_type String, mapping_count UInt64, mapped_type Nullable(String)',
+            ('master','Checkpoint',1,'Quiz'),('master','Lab',2,NULL),('master','Final Exam',1,'Practice Exam'))
+    expect:
+      format: sql
+      rows: |
+        select 'master' as master_course, 'v1' as snapshot_id, toDateTime64('2026-01-01',6,'UTC') as published_time,
+               assignment_type as subsection_block_id, assignment_type, toUInt8(1) as graded,
+               assignment_type as subsection_name, 's' as section_block_id, 'Section' as section_name,
+               toUInt32(1) as section_course_order, toUInt32(1) as subsection_course_order,
+               toUInt32(1) as problem_count, toUInt32(0) as lti_consumer_count,
+               toUInt32(0) as skillable_xblock_count, toUInt32(0) as other_component_count,
+               1 as in_latest_publish, activity_type
+        from values('assignment_type String, activity_type Nullable(String)',
+          ('Quiz','Quiz'),('Lab',NULL),('Practice Exam','Practice Exam'),
+          ('Final Exam','Practice Exam'),('Checkpoint','Quiz'),('Homework',NULL))
+
+  - name: test_pss_assignment_type_override_conflicts
+    model: int_pss_assignment_type_overrides
+    overrides:
+      macros:
+        pss_optional_input: |
+          select * from values('master_course String, assignment_type String, activity_type String',
+            ('m','Quiz','Quiz'),('m','Quiz','Lab'),('m','Exam','Practice Exam'),('m','Lab','Other'))
+    given: []
+    expect:
+      format: sql
+      rows: |
+        select 'm' as master_course, * from values('assignment_type String, mapping_count UInt64, mapped_type Nullable(String)',
+          ('Quiz',2,NULL),('Exam',1,'Practice Exam'),('Lab',1,NULL))
+
+  - name: test_pss_legacy_inheritance_stops_at_first_class_capture
+    model: int_pss_class_publication_applicability
+    overrides:
+      macros:
+        pss_optional_input: |
+          select 'M' as master_course, 'C' as ccx_id, '' as snapshot_id, 'inherit_master' as rule, '' as subsection_block_id
+    given:
+      - input: ref('int_pss_class_scope')
+        format: sql
+        rows: |
+          select 'M' as master_course, 'C' as ccx_id
+      - input: ref('int_pss_assignment_publications')
+        format: sql
+        rows: |
+          select 'M' as master_course, concat('v',toString(number)) as snapshot_id, number as published_time,
+            'observed' as snapshot_status, cast([tuple('quiz')] as Array(Tuple(subsection_block_id String))) as subsections
+          from numbers(3)
+      - input: source('pss_event_sink', 'pss_ccx_visible_subsections')
+        format: sql
+        rows: |
+          select 'M' as course_key, 'C' as ccx_id, 'v1' as snapshot_id, 1 as observed_at,
+            cast([] as Array(String)) as subsection_block_ids
+    expect:
+      format: sql
+      rows: |
+        select 'C' as ccx_id, 'M' as master_course, snapshot_id, scope_rule, cast([] as Array(String)) as allowed_subsections
+        from values('snapshot_id String, scope_rule String',('v0','inherit_master'),('v1','empty'))

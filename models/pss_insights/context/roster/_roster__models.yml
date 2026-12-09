@@ -56,11 +56,28 @@ models:
       - name: source_enrollment_count
         description: Distinct source enrollment keys contributing to this membership.
 
+  - name: int_pss_class_reconciliation
+    description: >-
+      Restricted view of the latest hourly LMS observation for each in-scope CCX.
+      Compares the institution, class, and full set of active license enrollment IDs,
+      LMS users and xAPI actors with the landed roster. A contradictory or future
+      latest observation suppresses its provider evidence. Observations older than
+      two hours drop out. An exact empty set confirms zero eligible registrations.
+    columns:
+      - name: ccx_id
+        data_tests: [unique, not_null]
+      - name: observed_at
+        description: UTC instant when the source began inspecting this class.
+      - name: roster_matches
+        description: True for a single consistent source observation whose complete roster matches the warehouse.
+      - name: activities
+        description: Restricted provider candidate attempt IDs, LMS user IDs and unresolved users for the source publication.
+
   - name: int_pss_roster_coverage
     description: >-
       Current observed coverage per scoped CCX. Counts refer to distinct LMS users
       except explicit invitation and record counts. They describe the ingested source
-      at query time. No upstream completion watermark certifies a full LMS extract.
+      at query time. A matching source observation confirms an independently counted class roster.
     columns:
       - name: ccx_id
         data_tests: [unique, not_null]
@@ -77,7 +94,7 @@ models:
       - name: scope_mismatch_records
         description: Source enrollment records with mismatched class or institution keys.
       - name: registration_policy_pending
-        description: Records outside the confirmed Active population, including conflicting enrollment states. The enrollment state mapping decision governs their eligibility.
+        description: Records with undetermined eligibility. An exact source observation excludes unambiguously inactive or expired enrollments. Conflicting states stay unresolved.
       - name: licensed_source_learners
         description: Distinct matched licensed LMS users across all observed enrollment states.
       - name: learners_with_active_state
@@ -92,14 +109,12 @@ models:
           The individual issue counts retain simultaneous exceptions.
         data_tests:
           - accepted_values:
-              values: [empty, pending_only, resolved, registration_policy_pending, identity_incomplete, class_key_mismatch, class_scope_unavailable]
+              values: [empty, pending_only, resolved, registration_policy_pending, identity_incomplete, class_key_mismatch, class_scope_unavailable, reconciliation_mismatch]
       - name: source_reconciled
         description: >-
-          Calculated at query time, default 0. After target-wide LMS reconciliation
-          and approval of the refresh interval, set pss_roster_reconciled_until_utc
-          to the agreed expiry in UTC (YYYY-MM-DD HH:MM:SS) and rebuild this view.
-          Missing, invalid or expired attestations give 0. The operator must withdraw
-          approval and rebuild earlier if source delivery fails within that interval.
+          True when the latest class observation matches. With no recent observation,
+          the legacy target-wide attestation remains supported until its UTC expiry
+          (pss_roster_reconciled_until_utc). A fresh mismatch overrides that fallback.
       - name: registered_actor_denominator
         description: >-
           Distinct registered actors when the extract has been reconciled and every
