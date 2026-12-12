@@ -65,3 +65,17 @@ models:
         description: Current mean of available learner/activity scores from the score models on 0–100.
       - name: avg_attempt_score_pct
         description: Equal-weight mean of available qualifying whole-attempt scores on 0–100, filtered by start time for a selected period.
+
+  - name: rpt_pss_delivery_period_evidence
+    description: >-
+      One current row per institution, CCX and published activity. Anonymous groups of
+      eligible learner sittings retain their UTC starts, participation and scores.
+      Source coverage intervals belong to this publication. Refreshes after the current
+      class delivery snapshot.
+
+  - name: rpt_pss_class_delivery_period
+    description: >-
+      Parameterized ClickHouse view for the selected Class Insights class and UTC interval.
+      Returns counts and the average qualifying sitting score, scaled from zero to one,
+      for each activity type. The current roster and inventory define the denominator.
+      The visible dataset applies the same authorized class scope as the other charts.

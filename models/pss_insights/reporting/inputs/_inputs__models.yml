@@ -43,7 +43,7 @@ models:
       - name: ccx_id
         data_tests: [unique, not_null]
   - name: int_pss_reporting_coverage
-    description: Coverage intervals from the scores model. An explicitly configured source can also confirm full history for the institution, CCX, publication and activity. Full-history evidence has two NULL bounds.
+    description: Coverage intervals from the scores model and independently matched native managed-exam start times for a class publication. An explicitly configured source can also confirm full history for the institution, CCX, publication and activity. Full-history evidence has two NULL bounds.
     columns:
       - name: ccx_id
         data_tests: [not_null]

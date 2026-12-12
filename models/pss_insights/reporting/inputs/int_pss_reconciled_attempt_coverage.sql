@@ -12,7 +12,14 @@ with
             activity .1 as subsection_block_id,
             activity .2 as provider,
             activity .3 as source_attempts,
-            activity .4 as unresolved_users
+            activity .4 as unresolved_users,
+            arrayFilter(
+                x -> x .1 = activity .1 and x .2 = activity .2, attempt_starts
+            ) as date_observations,
+            arrayMap(
+                x -> tuple(x .1, parseDateTime64BestEffortOrNull(x .2, 6, 'UTC')),
+                date_observations[1] .3
+            ) as source_dates
         from {{ ref("int_pss_class_reconciliation") }} array
         join activities as activity
         qualify count() over (partition by ccx_id, subsection_block_id) = 1
@@ -24,9 +31,23 @@ with
             a.subsection_block_id as subsection_block_id,
             arraySort(
                 groupArray(
-                    tuple(a.provider, a.exam_attempt_id, assumeNotNull(r.lms_user_id))
+                    tuple(
+                        if(
+                            a.provider = 'native'
+                            and a.mode not in ('timed', 'proctored'),
+                            a.mode,
+                            a.provider
+                        ),
+                        a.exam_attempt_id,
+                        assumeNotNull(r.lms_user_id)
+                    )
                 )
-            ) as attempt_ids
+            ) as attempt_ids,
+            arraySort(
+                groupArray(
+                    tuple(a.exam_attempt_id, toDateTime64(a.attempted_at, 6, 'UTC'))
+                )
+            ) as attempt_dates
         from {{ ref("rpt_pss_activity_attempts") }} as a
         inner join
             {{ ref("int_pss_roster_evidence") }} as r
@@ -40,7 +61,13 @@ select
     s.ccx_id as ccx_id,
     s.snapshot_id as snapshot_id,
     s.subsection_block_id as subsection_block_id,
-    s.observed_at as checked_at
+    s.observed_at as checked_at,
+    s.provider = 'native'
+    and length(s.date_observations) = 1
+    and arrayAll(x -> x .2 is not null, s.source_dates)
+    and arraySort(arrayMap(x -> x .1, s.source_dates))
+    = arraySort(arrayMap(x -> x .1, s.source_attempts))
+    and arraySort(s.source_dates) = l.attempt_dates as start_times_match
 from source_activities as s
 inner join
     {{ ref("int_pss_activity_catalog") }} as c
@@ -55,8 +82,12 @@ left join
     and s.subsection_block_id = l.subsection_block_id
 where
     c.in_latest_publish
-    and (s.provider, c.activity_type)
-    in (('native', 'Final Exam'), ('measureup', 'Practice Exam'))
+    and (s.provider, c.activity_type) in (
+        ('native', 'Quiz'),
+        ('native', 'Lab'),
+        ('native', 'Final Exam'),
+        ('measureup', 'Practice Exam')
+    )
     and empty(s.unresolved_users)
     and arrayAll(x -> notEmpty(x .1) and notEmpty(x .2), s.source_attempts)
     and length(arrayDistinct(arrayMap(x -> x .1, s.source_attempts)))

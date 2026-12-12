@@ -11,7 +11,8 @@ unit_tests:
         rows: |
           select *, 'pub' as snapshot_id, 'mapping' as institution_ccx_id,
                  toDateTime64('2026-01-01 12:00:00.123456', 6, 'UTC') + toIntervalMinute(offset_minutes) as observed_at,
-                 cast([], 'Array(Tuple(String,String,Array(Tuple(String,String)),Array(String)))') as activities
+                 cast([], 'Array(Tuple(String,String,Array(Tuple(String,String)),Array(String)))') as activities,
+                 cast([], 'Array(Tuple(String,String,Array(Tuple(String,String))))') as attempt_starts
           from values('ccx_id String, institution_id String, roster Array(Tuple(String,String,String)), offset_minutes Int32',
             ('valid','org',[('10','1','actor')],-20), ('valid','org',[('10','1','actor')],-20),
             ('empty','org',[],-20), ('other-user','org',[('10','2','actor')],-20),
@@ -39,4 +40,5 @@ unit_tests:
         select arrayJoin(['valid','empty','other-user','other-actor','other-pk','no-actor','prior','tied','future','wrong-org']) as ccx_id,
           'org' as institution_id, ccx_id in ('valid','empty') as roster_matches, if(roster_matches,'pub','') as snapshot_id,
           toDateTime64('2026-01-01 12:00:00.123456', 6, 'UTC') + toIntervalMinute(multiIf(ccx_id='future',1,ccx_id in ('prior','tied'),-10,-20)) as observed_at,
-          cast([], 'Array(Tuple(String,String,Array(Tuple(String,String)),Array(String)))') as activities
+          cast([], 'Array(Tuple(String,String,Array(Tuple(String,String)),Array(String)))') as activities,
+                 cast([], 'Array(Tuple(String,String,Array(Tuple(String,String))))') as attempt_starts

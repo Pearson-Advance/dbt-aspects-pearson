@@ -1,0 +1,47 @@
+version: 2
+
+unit_tests:
+  - name: test_pss_delivery_period_ordinary_quiz_and_skillable_eligible_evidence
+    model: rpt_pss_delivery_period_evidence
+    given:
+      - input: ref('rpt_pss_class_activity_delivery')
+        format: sql
+        rows: |
+          select 'I' as institution_id,'C' as ccx_id,'M' as master_course,'pub' as snapshot_id,
+              2 as registered_learners, arrayJoin(['quiz','lab','unplayed','partial']) as subsection_block_id,
+              if(subsection_block_id='lab','Lab','Quiz') as activity_type
+      - input: ref('rpt_pss_activity_attempts')
+        format: sql
+        rows: |
+          select *, toDateTime64('2026-03-02 00:00:00',6,'UTC') as attempted_at, toNullable(1) as is_participation,
+              toNullable(90.0) as score_pct
+          from values('institution_id String, ccx_id String, subsection_block_id String, attempt_catalog_snapshot_id Nullable(String), actor_id String, provider String, mode String',
+              ('I','C','quiz','pub','one','native','capa'), ('I','C','quiz','pub','two','native','capa'),
+              ('I','C','lab','pub','one','skillable',''), ('I','C','lab','pub','two','skillable',''),
+              ('I','C','partial','pub','one','native','capa'), ('I','C','partial','pub','one','native','capa'),
+              ('I','C','unplayed','old','one','native','capa'), ('I','other','unplayed','pub','one','native','capa'),
+              ('J','C','unplayed','pub','two','native','capa'), ('I','C','unplayed','pub','unlicensed','native','capa'))
+      - input: ref('int_pss_reporting_roster')
+        format: sql
+        rows: |
+          select 'C' as ccx_id,arrayJoin(['one','two']) as actor_id
+      - input: ref('int_pss_reporting_attempt_gaps')
+        format: sql
+        rows: |
+          select 'I' as institution_id,'C' as ccx_id,'quiz' as subsection_block_id,'Quiz' as activity_type,
+              'one' as actor_id, now64(6,'UTC') as attempted_at where false
+      - input: ref('int_pss_reporting_coverage')
+        format: sql
+        rows: |
+          select 'I' as institution_id,'C' as ccx_id,'unplayed' as subsection_block_id,'previous' as snapshot_id,
+              now64(6,'UTC') as coverage_start, now64(6,'UTC') as coverage_end, false as full_history,
+              now64(6,'UTC') as verified_through
+    expect:
+      format: sql
+      rows: |
+        select 'I' as institution_id,'C' as ccx_id,'M' as master_course,'pub' as snapshot_id,
+              arrayJoin(['quiz','lab','unplayed','partial']) as subsection_block_id,
+              if(subsection_block_id='lab','Lab','Quiz') as activity_type, 2 as registered_learners,
+              multiIf(subsection_block_id = 'unplayed', [], subsection_block_id = 'partial', [[item,item]], [[item],[item]]) as sittings,
+              cast([], 'Array(Tuple(DateTime64(6,\'UTC\'),DateTime64(6,\'UTC\')))') as intervals
+        from (select tuple(toDateTime64('2026-03-02 00:00:00',6,'UTC'),toNullable(1),toNullable(90.0)) as item)

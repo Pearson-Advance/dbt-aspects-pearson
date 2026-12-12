@@ -64,6 +64,7 @@ with
     attempt_examples as (
         select
             *,
+            'v' as attempt_catalog_snapshot_id,
             if(ccx_id = 'E', 'other', 'I') as institution_id,
             multiIf(
                 subsection_block_id = 'unknown',

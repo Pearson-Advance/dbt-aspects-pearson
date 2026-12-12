@@ -10,18 +10,20 @@ unit_tests:
             toDateTime('2026-01-01','UTC') as observed_at,
             cast([
               ('exact','measureup',[('12','42'),('11','42')],[]),
-              ('zero','native',[],[]), ('missing','native',[('1','42')],[]),
+              ('zero','native',[],[]), ('capa','native',[('4','42')],[]), ('skillable','native',[('4','42')],[]), ('legacy','native',[],[]), ('date-match','native',[('3','42')],[]), ('date-mismatch','native',[('4','42')],[]), ('missing','native',[('1','42')],[]),
               ('extra','native',[],[]), ('wrong-id','native',[('2','42')],[]),
               ('wrong-user','native',[('1','43')],[]), ('unresolved','measureup',[],['42']),
               ('wrong-provider','native',[],[]), ('old','native',[],[]),
               ('duplicate','native',[],[]),('duplicate','native',[],[])
-            ], 'Array(Tuple(String,String,Array(Tuple(String,String)),Array(String)))') as activities
+            ], 'Array(Tuple(String,String,Array(Tuple(String,String)),Array(String)))') as activities,
+            cast([('zero','native',[]),('capa','native',[('4','2025-12-01T10:00:00Z')]),('skillable','native',[('4','2025-12-01T10:00:00Z')]),('date-match','native',[('3','2025-12-01T10:00:00Z')]),('date-mismatch','native',[('4','2025-12-02T10:00:00Z')])],
+              'Array(Tuple(String,String,Array(Tuple(String,String))))') as attempt_starts
       - input: ref('rpt_pss_activity_attempts')
         format: sql
         rows: |
-          select *, 'I' as institution_id,'C' as ccx_id,'actor' as actor_id
+          select *, if(subsection_block_id='capa','capa','timed') as mode,'I' as institution_id,'C' as ccx_id,'actor' as actor_id,toDateTime64('2025-12-01 10:00:00',6,'UTC') as attempted_at
           from values('provider String, subsection_block_id String, exam_attempt_id String',
-            ('measureup','exact','11'),('measureup','exact','12'),('native','extra','1'),
+            ('measureup','exact','11'),('measureup','exact','12'),('native','extra','1'),('native','capa','4'),('skillable','skillable','4'),('native','date-match','3'),('native','date-mismatch','4'),
             ('native','wrong-id','1'),('native','wrong-user','1'))
       - input: ref('int_pss_roster_evidence')
         format: sql
@@ -32,10 +34,11 @@ unit_tests:
         format: sql
         rows: |
           select 'I' as institution_id, 'C' as ccx_id, if(subsection_block_id='old','republished','pub') as snapshot_id,
-            arrayJoin(['exact','zero','missing','extra','wrong-id','wrong-user','unresolved','wrong-provider','old','duplicate','never']) as subsection_block_id,
+            arrayJoin(['exact','zero','capa','skillable','legacy','date-match','date-mismatch','missing','extra','wrong-id','wrong-user','unresolved','wrong-provider','old','duplicate','never']) as subsection_block_id,
             if(subsection_block_id in ('exact','unresolved','wrong-provider'),'Practice Exam','Final Exam') as activity_type, true as in_latest_publish
     expect:
       format: sql
       rows: |
         select 'I' as institution_id,'C' as ccx_id,'pub' as snapshot_id,
-               arrayJoin(['exact','zero']) as subsection_block_id,toDateTime('2026-01-01','UTC') as checked_at
+               arrayJoin(['exact','zero','legacy','date-match','date-mismatch']) as subsection_block_id,toDateTime('2026-01-01','UTC') as checked_at,
+               subsection_block_id in ('zero','date-match') as start_times_match
