@@ -40,7 +40,7 @@ models:
   - name: rpt_pss_learner_progress
     description: >
       One row per currently registered (ccx_id, actor_id) with its institution and
-      master course. An atomic four-hour replacement refresh reads the LMS grade,
+      master course. An atomic scheduled replacement refresh reads the LMS grade,
       navigation, current scores and distinct attempts from the score models, and
       readiness. Authorize classes before grouping learners across them.
     data_tests:

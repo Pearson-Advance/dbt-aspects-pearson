@@ -195,6 +195,29 @@ with
             {{ ref("int_measureup_exam_subdomain_current") }} as s
             on s.source_id = i.exam_subdomain_id
     ),
+    native_attribution as (
+        select
+            institution_id,
+            ccx_id,
+            master_course,
+            actor_id,
+            subsection_block_id,
+            claimed_attempt_key,
+            attempted_at,
+            snapshot_id,
+            problem_block_id,
+            earned_points,
+            possible_points,
+            unlinked_claims,
+            objective_keys,
+            labels,
+            mapping_status
+        from {{ ref("int_pss_native_quiz_item_attribution") }}
+        where link_status = 'linked'
+        union all
+        select *
+        from {{ ref("int_pss_capa_quiz_items") }}
+    ),
     native_items as (
         select
             *,
@@ -203,8 +226,7 @@ with
                 labels,
                 [tuple(toUInt64(0), toUInt64(0), toUInt64(0), '', '')]
             ) as selected_objectives
-        from {{ ref("int_pss_native_quiz_item_attribution") }}
-        where link_status = 'linked'
+        from native_attribution
     ),
     native as (
         select

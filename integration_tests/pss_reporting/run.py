@@ -40,6 +40,22 @@ PERIOD = "reporting.fixture_reporting_period"
 
 def verify_refresh_edges(f):
     unlinked = "reporting_pss_restricted.int_pss_reporting_unlinked_attempts_mv"
+    # A slow upstream schedule would also throttle the open dashboard's attempt chart.
+    for schema, view, schedule in (
+        ("reporting_pss_restricted", "int_pss_native_submissions_mv", "EVERY 1 MINUTE"),
+        (
+            "reporting",
+            "rpt_pss_activity_attempts_mv",
+            "EVERY 1 MINUTE DEPENDS ON reporting_pss_restricted.int_pss_native_submissions_mv",
+        ),
+    ):
+        f.expect(
+            f"{view} uses the dedicated attempt schedule",
+            "SELECT extract(replaceAll(create_table_query, '`', ''), 'REFRESH (.*?) TO ') "
+            f"FROM system.tables WHERE database='{schema}' AND name='{view}'",
+            schedule,
+        )
+
     edges = {
         "rpt_pss_learner_progress": [
             "reporting.rpt_pss_activity_attempts_mv",

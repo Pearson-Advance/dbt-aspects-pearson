@@ -5,7 +5,7 @@ models:
     description: >
       One record per scoped master, UTC export time and problem, plus a course
       header with an empty problem key for every export. Rebuilt from Aspects
-      course_blocks every four hours. Select the last header at or before the
+      course_blocks on the shared PSS refresh schedule. Select the last header at or before the
       reporting cutoff, then look for the problem at that exact time. A problem
       absent from the selected export has no verifiable tags in that export.
     data_tests:

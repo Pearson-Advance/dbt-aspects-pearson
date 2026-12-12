@@ -1,0 +1,68 @@
+version: 2
+
+models:
+  - name: int_pss_capa_quiz_submissions
+    description: >
+      One dated CAPA submission in a licensed CCX with one ordinary scored problem
+      in the published Quiz. The stable key contains the native StudentModule ID,
+      problem ordinal and submission timestamp. Earlier per-ordinal scores are
+      updated only by source grade-history revisions. A reset that reuses the same
+      ordinal stays ambiguous. CAPA records the submission time; opening time is unknown.
+
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns: [student_module_id, attempt_number]
+
+unit_tests:
+  - name: test_capa_single_problem_retake_regrade_and_reset
+    model: int_pss_capa_quiz_submissions
+    given:
+      - input: source('pss_event_sink', 'pss_capa_submission_history')
+        format: sql
+        rows: |
+          select 'ccx-v1:O+C+R+ccx@1' as ccx_id, user_id, student_module_id,
+            concat('ccx-block-v1:O+C+R+ccx@1+type@problem+block@',block) as block_id, ordinal,
+            toDateTime64(ts,6,'UTC') as submitted_at, toDateTime64(revised,6,'UTC') as source_modified_at, scores
+          from values('user_id UInt64, student_module_id UInt64, block String, ordinal UInt32, ts String, revised String, scores Array(Tuple(Nullable(Float64),Nullable(Float64)))',
+            (1,10,'q',1,'2026-01-02','2026-01-02',[(2,5)]),
+            (1,10,'q',2,'2026-01-09','2026-01-09',[(2,5),(4,5)]),
+            (1,10,'q',2,'2026-01-09','2026-01-10',[(3,5),(4,5)]),
+            (1,10,'q',2,'2026-01-09','2026-01-10',[(3,5),(4,5)]),
+            (2,11,'q',1,'2026-01-02','2026-01-02',[(1,5)]),
+            (1,12,'multi',1,'2026-01-02','2026-01-02',[(1,5)]),
+            (1,13,'q',1,'2026-01-02','2026-01-02',[(1,5)]),
+            (1,13,'q',1,'2026-01-03','2026-01-03',[(4,5)]),
+            (1,14,'q',2,'2026-01-09','2026-01-09',[(1,5),(2,5)]))
+      - input: ref('int_pss_class_scope')
+        format: sql
+        rows: select 'ccx-v1:O+C+R+ccx@1' as ccx_id, 'course-v1:O+C+R' as master_course,'institution' as institution_id
+      - input: ref('int_pss_roster_evidence')
+        format: sql
+        rows: select 'ccx-v1:O+C+R+ccx@1' as ccx_id,'1' as lms_user_id,'x' as actor_id,true as is_registered,'resolved' as identity_status
+      - input: ref('int_pss_standalone_assessment_blocks')
+        format: sql
+        rows: |
+          select 'course-v1:O+C+R' as master_course,'rev' as snapshot_id,
+            'sub' as subsection_block_id, 'block-v1:O+C+R+type@problem+block@q' as component_block_id
+      - input: ref('int_pss_assignment_publications')
+        format: sql
+        rows: select 'course-v1:O+C+R' as master_course,'rev' as snapshot_id,'observed' as snapshot_status,toDateTime64('2026-01-01',6,'UTC') as published_time
+      - input: ref('int_pss_activity_type_history')
+        format: sql
+        rows: |
+          select 'ccx-v1:O+C+R+ccx@1' as ccx_id,'sub' as subsection_block_id,'Quiz' as activity_type,'rev' as snapshot_id,
+            toDateTime64('2026-01-01',6,'UTC') as valid_from, nullIf(valid_from,valid_from) as valid_until
+      - input: ref('int_pss_activity_catalog')
+        format: sql
+        rows: select 'ccx-v1:O+C+R+ccx@1' as ccx_id,'sub' as subsection_block_id,'Quiz' as activity_type,'rev' as snapshot_id,true as in_latest_publish
+    expect:
+      format: sql
+      rows: |
+        select 'ccx-v1:O+C+R+ccx@1' as ccx_id,'institution' as institution_id,'course-v1:O+C+R' as master_course,
+          'x' as actor_id,'block-v1:O+C+R+type@problem+block@q' as problem_block_id,'sub' as subsection_block_id,
+          concat('native:capa:',toString(student_module_id),':',toString(attempt_number),':',toString(toUnixTimestamp64Micro(submitted_at))) as attempt_key,
+          student_module_id,attempt_number,toDateTime64(ts,6,'UTC') as submitted_at,'rev' as attempt_catalog_snapshot_id,
+          'Quiz' as catalog_activity_type,'rev' as catalog_snapshot_id,true as activity_in_latest_publish,
+          earned_points,5.0 as possible_points,'observed' as score_status,score_pct
+        from values('student_module_id UInt64, attempt_number UInt32, ts String, earned_points Float64, score_pct Float64',
+            (10,1,'2026-01-02',3,60), (10,2,'2026-01-09',4,80), (14,2,'2026-01-09',2,40))

@@ -3,7 +3,7 @@
         materialized="materialized_view",
         engine=aspects.get_engine("MergeTree()"),
         order_by="(master_course, problem_block_id, observed_at)",
-        refreshable={"interval": "EVERY 4 HOUR"},
+        refreshable={"interval": var("pss_snapshot_refresh")},
         tags=["pss_insights", "pss_insights_subdomains"],
     )
 }}

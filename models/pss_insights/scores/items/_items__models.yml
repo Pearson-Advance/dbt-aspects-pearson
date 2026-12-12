@@ -7,7 +7,7 @@ models:
       Uses the same question → subdomain attempt → domain attempt path as
       rpt_measureup_question_performance. Only confirmed Quiz sittings reach the public
       item report. An unlinked result may be outside PSS scope and cannot be assigned to
-      an instructor or included in class totals. The four-hour replacement refresh
+      an instructor or included in class totals. The scheduled replacement refresh
       follows the physical PSS attempts refresh. Raw answers are excluded.
     columns:
       - name: source_result_id
@@ -31,7 +31,7 @@ models:
       its source key and may resolve its containing problem using the statement's parent.
       Current structure supplies the subsection and activity mapping. Native statements
       have no whole-Quiz sitting ID. Their problem ordinals, outcomes and points are
-      available for reconciliation. This four-hour replacement refresh follows the
+      available for reconciliation. This scheduled replacement refresh follows the
       published structure refresh. No learner response payload is exposed.
     data_tests:
       - dbt_utils.unique_combination_of_columns:
@@ -55,7 +55,7 @@ models:
   - name: rpt_pss_quiz_item_results
     description: >-
       One item per verified PSS Quiz sitting. Join to the whole sitting on attempt_key.
-      This view reads the four-hour replacement snapshot of the latest active provider
+      This view reads the scheduled replacement snapshot of the latest active provider
       result rows. One result primary key is selectable; several candidate keys
       withhold the selected result pending the item result selection decision.
       Tombstones and corrected dumps take effect on the next refresh. Item

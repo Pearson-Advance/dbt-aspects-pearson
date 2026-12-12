@@ -23,6 +23,7 @@ unit_tests:
             'ccx_id String, actor_id String, activity_type Nullable(String), provider String, score_pct Nullable(Float64), is_passed Nullable(Bool), cut_score Nullable(Float64), is_qualifying_final Nullable(Bool), is_eligible_practice Bool',
             ('N','1','Final Exam','native',NULL,NULL,NULL,true,false),
             ('N','1','Final Exam','native',NULL,NULL,NULL,true,false),
+            ('N','precision','Final Exam','native',70.00125,false,70.00125,true,false),
             ('N','1','Final Exam','native',100,NULL,NULL,false,false),
             ('N','1','Practice Exam','measureup',50,false,90,false,true),
             ('N','1','Practice Exam','measureup',100,true,90,false,false),
@@ -40,6 +41,7 @@ unit_tests:
       rows: |
         select * from values(
           'ccx_id String, actor_id String, qualifying_final_attempts UInt64, passed_final_attempts UInt64, final_unresolved_attempts UInt64, final_eligibility_unknown_attempts UInt64, final_score_sum Decimal256(20), final_score_count UInt64, practice_score_sum Decimal256(20), practice_score_count UInt64',
+          ('N','precision',1,0,0,0,'0.7000125',1,0,0),
           ('N','1',2,0,2,0,0,0,0.5,1),
           ('M','2',2,1,1,0,1.5,2,0,0), ('M','3',1,0,0,0,0.75,1,0,0),
           ('M','4',1,0,1,0,0.5,1,0,0), ('M','5',1,1,0,0,0.75,1,0,0),

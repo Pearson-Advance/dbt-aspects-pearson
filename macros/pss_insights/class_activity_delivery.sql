@@ -88,25 +88,46 @@
                 groupUniqArrayIf(
                     a.actor_id,
                     a.is_participation = 1
-                    {% if bounded %} and a.attempted_at is not null{% endif %}
+                    {% if bounded %}
+                        and a.attempted_at is not null
+                        and a.attempt_catalog_snapshot_id = ch.snapshot_id
+                    {% endif %}
                 ) as confirmed_actors,
                 length(confirmed_actors) as observed_attempted_learners,
                 uniqExact(a.actor_id)
                 > observed_attempted_learners as has_additional_candidate,
                 countIf(
                     a.is_participation is null
-                    {% if bounded %} or a.attempted_at is null {% endif %}
+                    {% if bounded %}
+                        or a.attempted_at is null
+                        or empty(ifNull(a.attempt_catalog_snapshot_id, ''))
+                    {% endif %}
                 ) as unresolved_attempts,
                 avgOrNullIf(
                     a.score_pct,
                     a.is_participation = 1 and a.score_pct between 0 and 100
-                    {% if bounded %} and a.attempted_at is not null{% endif %}
+                    {% if bounded %}
+                        and a.attempted_at is not null
+                        and a.attempt_catalog_snapshot_id = ch.snapshot_id
+                    {% endif %}
                 ) as avg_attempt_score_pct
             from {{ attempts }} as a
+            {% if bounded %}
+                inner join
+                    scoped_classes as ch
+                    on ch.institution_id = a.institution_id
+                    and ch.ccx_id = a.ccx_id
+            {% endif %}
             where
                 (a.ccx_id, a.actor_id)
                 in (select ccx_id, actor_id from eligible_members)
                 and (a.is_participation = 1 or a.is_participation is null)
+                {% if bounded %}
+                    and (
+                        empty(ifNull(a.attempt_catalog_snapshot_id, ''))
+                        or ch.snapshot_id = a.attempt_catalog_snapshot_id
+                    )
+                {% endif %}
                 {% if authorized_classes is not none %}
                     and (a.institution_id, a.ccx_id)
                     in (select institution_id, ccx_id from {{ authorized_classes }})

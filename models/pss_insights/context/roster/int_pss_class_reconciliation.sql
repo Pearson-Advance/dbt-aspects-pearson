@@ -18,6 +18,9 @@ with
             max(observed_at) as checked_at,
             any(roster) as source_roster,
             any(activities) as activities_checked,
+            if(
+                uniqExact(attempt_starts) = 1, any(attempt_starts), []
+            ) as starts_checked,
             uniqExact(
                 tuple(
                     institution_id, institution_ccx_id, snapshot_id, roster, activities
@@ -64,7 +67,8 @@ select
     )
     = m.landed_roster as roster_matches,
     if(roster_matches, s.revision, '') as snapshot_id,
-    if(roster_matches, s.activities_checked, []) as activities
+    if(roster_matches, s.activities_checked, []) as activities,
+    if(roster_matches, s.starts_checked, []) as attempt_starts
 from snapshots as s
 inner join {{ ref("int_pss_class_context") }} as c on s.ccx_id = c.ccx_id
 left join members as m on s.ccx_id = m.ccx_id

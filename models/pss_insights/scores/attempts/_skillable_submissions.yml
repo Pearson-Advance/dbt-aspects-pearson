@@ -1,0 +1,65 @@
+version: 2
+
+models:
+  - name: int_pss_skillable_submissions
+    description: >
+      One registered learner's Skillable instance in a published, single-component Lab.
+      Redelivery preserves the instance. Inconsistent grades without a provider revision
+      leave its score unavailable. Coverage starts with the authenticated Scored webhook.
+
+unit_tests:
+  - name: test_skillable_sittings_use_scoped_instances_and_scores
+    model: int_pss_skillable_submissions
+    given:
+      - input: ref('xapi_events_all_parsed')
+        format: sql
+        rows: |
+          select concat('ccx-v1:O+C+R+ccx@', cls) as course_key, actor as actor_id,
+            concat('https://lms/xblock/ccx-block-v1:O+C+R+ccx@', tag, '+type@skillable_xblock+block@lab') as object_id,
+            concat('http://adlnet.gov/expapi/verbs/', verb) as verb_id,
+            concat('{"result":{"score":{"raw":', toString(earned), ',"max":5},"extensions":{',
+            '"http://id.tincanapi.com/extension/attempt-id":', toString(id), ',',
+            '"https://w3id.org/xapi/openedx/extension/attempt-started":', toString(t), ',',
+            '"https://w3id.org/xapi/openedx/extension/attempt-completed":', toString(t+600), '}}}') as event
+          from values('cls String, tag String, actor String, id UInt64, earned UInt8, t UInt32, verb String',
+            ('1','1','x',11,3,1730304000,'scored'),('1','1','x',11,3,1730304000,'scored'),
+            ('1','1','x',12,4,1730908800,'scored'),('1','1','x',13,0,1730304000,'scored'),
+            ('1','1','x',14,3,1730304000,'scored'),('1','1','x',14,4,1730304000,'scored'),
+            ('1','1','x',15,3,1730304000,'scored'),('2','2','y',15,3,1730304000,'scored'),
+            ('1','2','x',16,3,1730304000,'scored'),('1','1','unregistered',17,3,1730304000,'scored'),
+            ('1','1','x',18,3,1730304000,'launched'),('1','1','x',19,3,1130304000,'scored'))
+      - input: ref('int_pss_class_scope')
+        format: sql
+        rows: select 'ccx-v1:O+C+R+ccx@1' as ccx_id,'course-v1:O+C+R' as master_course,'institution' as institution_id
+      - input: ref('int_pss_learner_class_context')
+        format: sql
+        rows: select 'ccx-v1:O+C+R+ccx@1' as ccx_id,'x' as actor_id, true as is_registered
+      - input: ref('int_pss_assignment_publications')
+        format: sql
+        rows: select 'course-v1:O+C+R' as master_course,'pub' as snapshot_id,'observed' as snapshot_status,toDateTime64('2024-01-01',6,'UTC') as published_time
+      - input: ref('int_pss_standalone_assessment_blocks')
+        format: sql
+        rows: |
+          select 'course-v1:O+C+R' as master_course,'pub' as snapshot_id,
+            'sub' as subsection_block_id, 'block-v1:O+C+R+type@skillable_xblock+block@lab' as component_block_id
+      - input: ref('int_pss_activity_type_history')
+        format: sql
+        rows: |
+          select 'ccx-v1:O+C+R+ccx@1' as ccx_id, 'sub' as subsection_block_id, 'Lab' as activity_type,
+            'pub' as snapshot_id, toDateTime64('2024-01-01',6,'UTC') as valid_from,
+            cast(null,'Nullable(DateTime64(6,\'UTC\'))') as valid_until
+      - input: ref('int_pss_activity_catalog')
+        format: sql
+        rows: select 'ccx-v1:O+C+R+ccx@1' as ccx_id, 'sub' as subsection_block_id, 'pub' as snapshot_id, true as in_latest_publish, 'Lab' as activity_type
+    expect:
+      format: sql
+      rows: |
+        select 'ccx-v1:O+C+R+ccx@1' as ccx_id,'institution' as institution_id,'course-v1:O+C+R' as master_course,
+          'x' as actor_id,instance_id,'block-v1:O+C+R+type@skillable_xblock+block@lab' as master_block_id,
+          'ccx-block-v1:O+C+R+ccx@1+type@skillable_xblock+block@lab' as block_id,'sub' as subsection_block_id,
+          toDateTime64('2024-01-01',6,'UTC') as first_parent_observed_at,
+          fromUnixTimestamp64Second(if(instance_id=12,1730908800,1730304000),'UTC') as attempted_at,
+          attempted_at+interval 600 second as attempt_finished_at,'pub' as attempt_catalog_snapshot_id,
+          'Lab' as catalog_activity_type,'pub' as catalog_snapshot_id,true as activity_in_latest_publish,score_status,score_pct
+        from values('instance_id UInt64, score_status String, score_pct Nullable(Float64)',
+            (11,'observed',60),(12,'observed',80),(13,'observed',0),(14,'conflicting_source_scores',null))

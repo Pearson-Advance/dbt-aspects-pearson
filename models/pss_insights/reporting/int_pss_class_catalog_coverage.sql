@@ -4,7 +4,7 @@
         engine=aspects.get_engine("MergeTree()"),
         order_by="(coalesce(institution_id, ''), ccx_id)",
         refreshable={
-            "interval": "EVERY 4 HOUR",
+            "interval": var("pss_snapshot_refresh"),
             "depends_on": [
                 target.schema ~ ".dim_course_blocks_mv",
             ],

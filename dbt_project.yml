@@ -28,6 +28,7 @@ models:
   dbt_aspects_pearson:
     +materialized: view
     pss_insights:
+      +post-hook: "{{ pss_apply_refresh_schedule() }}"
       reporting:
         +tags: ["pss_reporting"]
       scores:
@@ -62,4 +63,6 @@ seeds:
           subsection_block_id: String
 
 vars:
+  pss_attempt_refresh: "EVERY 1 MINUTE"
+  pss_snapshot_refresh: "EVERY 5 MINUTE"
   pss_activity_types: ["Quiz", "Lab", "Practice Exam", "Final Exam"]

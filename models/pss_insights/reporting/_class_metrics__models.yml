@@ -6,7 +6,7 @@ models:
       One current row per CCX in the class context population, including
       empty classes. Apply class and institution access through an authorized
       class-key filter before aggregating. Several instructor assignments can
-      authorize the same class. The four-hour replacement refresh follows the
+      authorize the same class. The scheduled replacement refresh follows the
       learner, delivery and practice-subdomain materialized views. Fractions
       range from zero to one. Use learner rows for master-course learner counts
       and final pass rates.

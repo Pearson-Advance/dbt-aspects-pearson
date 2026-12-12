@@ -18,9 +18,15 @@ select
     ccx_id,
     actor_id,
     subsection_block_id,
-    'Final Exam' as activity_type,
+    arrayJoin(
+        if(
+            catalog_activity_type in ('Quiz', 'Lab', 'Final Exam'),
+            [assumeNotNull(catalog_activity_type)],
+            ['Quiz', 'Lab', 'Final Exam']
+        )
+    ) as activity_type,
     attempted_at
-from {{ ref("int_pss_native_final_submissions") }}
+from {{ ref("int_pss_native_submissions") }}
 where
     linkage_status != 'linked'
     and notEmpty(ifNull(institution_id, ''))

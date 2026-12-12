@@ -52,10 +52,16 @@ def source_tables(pearson, aspects):
         "course_licensing_course",
         "pss_subsection_assignment_types",
         "pss_ccx_visible_subsections",
+        "pss_capa_submission_history",
         "pss_learner_subsection_completion",
         "pss_class_reconciliation",
     ):
         yield table_statement(ddl, table)
+        yield from re.findall(
+            rf"ALTER TABLE event_sink\.{table}\s+ADD COLUMN IF NOT EXISTS\b[^;]*;",
+            ddl,
+            re.DOTALL,
+        )
     migrations = (
         aspects
         / "tutoraspects/templates/aspects/apps/aspects/migrations/alembic/versions"

@@ -7,11 +7,17 @@ models:
       Requires an exact CCX registration and a published Final Exam applicable at the
       recorded start. Conflicting ownership or timestamps withhold linkage.
       Known non-Final submissions are excluded. Coverage consumers retain unresolved claims.
-      The four-hour refresh runs after the course structure refresh.
+      The scheduled refresh runs after the course structure refresh.
+
+  - name: int_pss_native_submissions
+    description: >-
+      One timed or proctored Open edX submission per source attempt, with its CCX
+      registration and the published Quiz, Lab or Final Exam type at its start.
+      Invalid or conflicting submissions are retained for coverage diagnostics.
 
 unit_tests:
-  - name: test_pss_native_final_submissions_require_scoped_whole_exam_delivery
-    model: int_pss_native_final_submissions
+  - name: test_pss_native_submissions_require_scoped_whole_activity_delivery
+    model: int_pss_native_submissions
     given:
       - input: ref('xapi_events_all_parsed')
         format: sql
@@ -43,6 +49,7 @@ unit_tests:
             ('14','1','learner','53','terminated','timed-assessment','F','2026-03-10T10:00:00Z'),
             ('15','1','other','53','terminated','timed-assessment','F','2026-03-10T10:00:00Z'),
             ('16','1','learner','0','terminated','timed-assessment','F','2026-03-10T10:00:00Z'),
+            ('18','1','learner','54','terminated','proctored-assessment','L','2026-03-10T10:00:00Z'),
             ('17','1','learner','42','terminated','assessment','F','2026-03-10T10:00:00Z'))
       - input: ref('int_pss_class_scope')
         format: sql
@@ -56,13 +63,13 @@ unit_tests:
           select 'ccx-v1:O+C+R+ccx@1' as ccx_id,concat('block-v1:O+C+R+type@sequential+block@',sub) as subsection_block_id,
             'oldrev' as snapshot_id, toDateTime64('2026-01-01',6,'UTC') as valid_from,
             if(sub='old',toDateTime64('2026-03-10T09:00:00',6,'UTC'),NULL) as valid_until,kind as activity_type
-          from values('sub String,kind String',('F','Final Exam'),('Q','Quiz'),('old','Final Exam'))
+          from values('sub String,kind String',('F','Final Exam'),('Q','Quiz'),('L','Lab'),('old','Final Exam'))
       - input: ref('int_pss_activity_catalog')
         format: sql
         rows: |
           select 'ccx-v1:O+C+R+ccx@1' as ccx_id,concat('block-v1:O+C+R+type@sequential+block@',sub) as subsection_block_id,
             'newrev' as snapshot_id,true as in_latest_publish,kind as activity_type
-          from values('sub String,kind String',('F','Final Exam'),('Q','Quiz'),('old','Final Exam'))
+          from values('sub String,kind String',('F','Final Exam'),('Q','Quiz'),('L','Lab'),('old','Final Exam'))
     expect:
       format: sql
       rows: |
@@ -72,10 +79,12 @@ unit_tests:
           if(id in ('50','53'),NULL,toDateTime64('2026-03-10 09:00:00',6,'UTC')) as attempted_at,
           if(id in ('50','53'),NULL,toDateTime64(concat('2026-03-10 ',end_time),6,'UTC')) as attempt_finished_at,
           if(status='linked','oldrev',NULL) as attempt_catalog_snapshot_id,
-          if(sub='',NULL,'Final Exam') as catalog_activity_type,if(sub='',NULL,'newrev') as catalog_snapshot_id,
+          multiIf(sub='',NULL,sub='Q','Quiz',sub='L','Lab','Final Exam') as catalog_activity_type,
+          if(status='linked',catalog_activity_type,NULL) as activity_type,if(sub='',NULL,'newrev') as catalog_snapshot_id,
           sub!='' as activity_in_latest_publish,status as linkage_status
         from values('id String,sub String,mode String,end_time String,status String',
           ('42','F','timed','10:00:00','linked'),('43','F','proctored','11:00:00','linked'),
+          ('49','Q','timed','10:00:00','linked'),('54','L','proctored','10:00:00','linked'),
           ('48','','timed','10:00:00','invalid_subsection_scope'),('50','F','timed','00:00:00','conflicting_attempt'),
           ('51','old','timed','10:00:00','activity_type_at_start_unavailable'),('52','F','timed','08:00:00','invalid_attempt_times'),
           ('53','F','timed','00:00:00','conflicting_attempt'),('','F','timed','10:00:00','missing_attempt_identifier'))
