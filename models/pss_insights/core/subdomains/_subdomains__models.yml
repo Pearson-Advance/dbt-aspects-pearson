@@ -34,7 +34,7 @@ models:
       One row per scoped master, observed course export time and problem in that export.
       Source tags use the native taxonomy/tag dictionaries as of the export. Named
       source tags are available for every master without mapping or configuration.
-      Formal objective keys use the existing approved scope for that master. The persisted four-hour refresh waits
+      Formal objective keys use the existing approved scope for that master. The persisted scheduled refresh waits
       for int_pss_course_tag_captures_mv. A missing course/problem row provides no
       mapping evidence. Consumers must check mapping_status before using objective_keys.
       Empty objective_keys with observed status means the export had zero approved

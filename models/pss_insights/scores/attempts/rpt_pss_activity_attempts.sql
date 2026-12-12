@@ -4,13 +4,16 @@
         engine=aspects.get_engine("MergeTree()"),
         order_by="(institution_id, ccx_id, actor_id, subsection_block_id, attempt_key)",
         refreshable={
-            "interval": "EVERY 4 HOUR",
+            "interval": var("pss_attempt_refresh", "EVERY 1 MINUTE"),
             "depends_on": [
-                target.schema ~ ".dim_course_blocks_mv",
-                target.schema ~ "_pss_restricted.int_pss_native_final_submissions_mv",
+                target.schema ~ "_pss_restricted.int_pss_native_submissions_mv",
             ],
             "depends_on_validation": true,
         },
+        post_hook=[
+            "system refresh view {{ this.schema }}.{{ this.identifier }}_mv",
+            "system wait view {{ this.schema }}.{{ this.identifier }}_mv",
+        ],
         tags=["pss_scores"],
     )
 }}
@@ -291,3 +294,104 @@ select
     ) as attempt_number
 from {{ ref("int_pss_native_final_submissions") }}
 where linkage_status = 'linked'
+
+union all
+
+select
+    ccx_id,
+    assumeNotNull(institution_id) as institution_id,
+    assumeNotNull(master_course) as master_course,
+    actor_id,
+    assumeNotNull(subsection_block_id) as subsection_block_id,
+    'Lab' as activity_type,
+    'classified' as classification_status,
+    attempt_catalog_snapshot_id,
+    catalog_activity_type,
+    catalog_snapshot_id,
+    activity_in_latest_publish,
+    'skillable' as provider,
+    concat('skillable:', toString(instance_id)) as attempt_key,
+    toString(instance_id) as exam_attempt_id,
+    null as exam_test_id,
+    null as lti_launch_event_id,
+    block_id as launch_block_id,
+    first_parent_observed_at,
+    master_block_id,
+    null as raw_mode,
+    '' as mode,
+    'scored' as raw_state,
+    'scored' as flow_state,
+    attempted_at,
+    attempt_finished_at,
+    true as is_finished,
+    null as provider_attempt_number,
+    toString(score_pct) as raw_score,
+    'percent' as score_unit,
+    score_status,
+    score_pct,
+    null as is_passed,
+    null as catalog_test_id,
+    null as version_updated_at,
+    null as catalog_cut_score,
+    'not_applicable' as version_status,
+    null as cut_score,
+    'approved' as eligibility_status,
+    toUInt8(1) as is_participation,
+    toUInt8(0) as is_eligible_practice,
+    toUInt8(0) as is_qualifying_final,
+    toUInt8(1) as sequence_eligibility,
+    'numbered' as numbering_status,
+    row_number() over (
+        partition by ccx_id, actor_id, subsection_block_id
+        order by attempted_at, instance_id
+    ) as attempt_number
+from {{ ref("int_pss_skillable_submissions") }}
+
+union all
+
+select
+    ccx_id,
+    assumeNotNull(institution_id) as institution_id,
+    assumeNotNull(master_course) as master_course,
+    actor_id,
+    subsection_block_id,
+    'Quiz' as activity_type,
+    'classified' as classification_status,
+    attempt_catalog_snapshot_id,
+    catalog_activity_type,
+    catalog_snapshot_id,
+    activity_in_latest_publish,
+    'native' as provider,
+    attempt_key,
+    attempt_key as exam_attempt_id,
+    null as exam_test_id,
+    null as lti_launch_event_id,
+    null as launch_block_id,
+    null as first_parent_observed_at,
+    problem_block_id as master_block_id,
+    'capa' as raw_mode,
+    'capa' as mode,
+    'submitted' as raw_state,
+    'submitted' as flow_state,
+    submitted_at as attempted_at,
+    submitted_at as attempt_finished_at,
+    true as is_finished,
+    attempt_number as provider_attempt_number,
+    toString(score_pct) as raw_score,
+    'percent' as score_unit,
+    score_status,
+    score_pct,
+    null as is_passed,
+    null as catalog_test_id,
+    null as version_updated_at,
+    null as catalog_cut_score,
+    'not_applicable' as version_status,
+    null as cut_score,
+    'approved' as eligibility_status,
+    toUInt8(1) as is_participation,
+    toUInt8(0) as is_eligible_practice,
+    toUInt8(0) as is_qualifying_final,
+    toUInt8(1) as sequence_eligibility,
+    'source_ordinal' as numbering_status,
+    attempt_number
+from {{ ref("int_pss_capa_quiz_submissions") }}

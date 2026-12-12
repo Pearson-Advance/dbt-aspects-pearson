@@ -63,21 +63,24 @@ models:
   - name: rpt_pss_activity_attempts
     description: >
       One whole-activity attempt per provider ID, class and registered actor.
-      Submitted native timed or proctored Finals and eligible MeasureUp activities
-      are linked using the applicable publication at the start. Practice Exam is
+      Timed and proctored native submissions, ordinary single-problem CAPA Quizzes,
+      single-component Skillable Labs and eligible MeasureUp activities are
+      linked to the class publication in effect at the observed sitting. Practice Exam is
       the default MeasureUp scope; other MeasureUp types require a valid override.
       Stored by institution, class, actor, subsection and attempt key. The
-      four-hour replacement refresh follows the course-structure and restricted
+      scheduled replacement refresh follows the course-structure and restricted
       native submission refreshes. It also reads the surviving MeasureUp records.
       Corrections or deletions may change prior periods. An unobserved attempt
       or an open eligibility rule cannot certify a zero.
     data_tests:
       - dbt_utils.expression_is_true:
-          expression: "(numbering_status = 'numbered') = isNotNull(attempt_number) and (attempt_number is null or sequence_eligibility = 1)"
+          expression: "(numbering_status in ('numbered', 'source_ordinal')) = isNotNull(attempt_number) and (attempt_number is null or sequence_eligibility = 1)"
       - dbt_utils.expression_is_true:
           expression: "(cut_score is null or cut_score between 0 and 100) and ((version_status = 'verified') = isNotNull(cut_score)) and (cut_score is null or cut_score = catalog_cut_score)"
       - dbt_utils.expression_is_true:
           expression: "(score_status = 'observed') = isNotNull(score_pct) and (score_pct is null or score_pct between 0 and 100)"
+      - dbt_utils.expression_is_true:
+          expression: "(numbering_status = 'source_ordinal') = (provider = 'native' and mode = 'capa') and (numbering_status != 'source_ordinal' or (attempt_number > 0 and isNotNull(provider_attempt_number) and attempt_number = provider_attempt_number))"
     columns:
       - name: attempt_key
         description: Globally unique attempt key prefixed with the provider namespace.
@@ -106,7 +109,7 @@ models:
       - name: activity_in_latest_publish
         description: Current publication flag from the class activity catalog.
       - name: attempted_at
-        description: Nullable UTC DateTime64(6) from the timed, proctored or MeasureUp sitting start. Apply half-open date windows after numbering.
+        description: UTC provider start for timed, proctored, Skillable or MeasureUp sittings. Ordinary CAPA supplies its recorded submission time. Apply half-open date windows after numbering.
       - name: attempt_finished_at
         description: Nullable UTC DateTime64(6) parsed from the provider-reported finish.
       - name: provider_attempt_number
@@ -123,11 +126,11 @@ models:
           Lab use the participation rule. Start time, numeric provider PK and
           source PK break ties before display filtering.
       - name: numbering_status
-        description: Explains a missing ordinal due to eligibility, time, test version or mode.
+        description: Source ordinal for CAPA, which can retain gaps in historical coverage. Other sources number observed eligible sittings or document why numbering is unavailable.
       - name: is_finished
         description: A linked native submission or finished MeasureUp state with a recorded finish and consistent timestamps.
       - name: raw_score
-        description: Source decimal text, retained for missing, invalid and ambiguous-scale records.
+        description: Source decimal text for MeasureUp. Native and Skillable sittings expose the normalized percentage as text when known.
       - name: score_pct
         description: Nullable Float64 percent. The native exam submission event does not include an academic score. MeasureUp finalScore is a fraction by default. Unfinished MeasureUp records may carry provisional scores.
       - name: is_passed

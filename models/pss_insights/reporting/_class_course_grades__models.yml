@@ -1,0 +1,39 @@
+version: 2
+
+models:
+  - name: rpt_pss_class_course_grades_current
+    description: >
+      One current row per in-scope licensed class. Every minute ClickHouse reads
+      the resolved registered roster and latest LMS course grades. Apply the
+      authorized institution and class pair before displaying the result.
+    columns:
+      - name: ccx_id
+        data_tests: [unique, not_null]
+      - name: avg_course_grade
+        description: Mean available LMS grade (0–1). NULL when no learner has a grade.
+      - name: course_grade_learners
+        description: Number of registered learners contributing a grade, including zero scores.
+
+unit_tests:
+  - name: test_class_course_grades_use_only_current_members_with_grades
+    model: rpt_pss_class_course_grades_current
+    given:
+      - input: ref('int_pss_class_scope')
+        format: sql
+        rows: |
+          select * from values('institution_id String, ccx_id String', ('i','A'),('j','B'),('i','empty'))
+      - input: ref('int_pss_reporting_roster')
+        format: sql
+        rows: |
+          select * from values('ccx_id String, actor_id String',
+            ('A','shared'),('A','second'),('A','pending'),('B','shared'))
+      - input: ref('int_pss_lms_course_grades')
+        format: sql
+        rows: |
+          select * from values('ccx_id String, actor_id String, course_grade Nullable(Float64)',
+            ('A','shared',0),('A','second',1),('A','withdrawn',1),('B','shared',0.75))
+    expect:
+      format: sql
+      rows: |
+        select * from values('institution_id String, ccx_id String, avg_course_grade Nullable(Float64), course_grade_learners UInt64',
+          ('i','A',0.5,2),('j','B',0.75,1),('i','empty',null,0))

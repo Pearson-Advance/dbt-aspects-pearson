@@ -24,7 +24,7 @@ models:
       or entirely missing source revision needs independent reconciliation. Results are retained for
       every score, including 70% and above. is_weak is defined for an available mapped score strictly
       below 0.70. A sitting with unattributed eligible evidence retains its observed counts but
-      withholds any objective ratio that the unresolved mapping could change. Physical four-hour replacement follows the verified attempts refresh.
+      withholds any objective ratio that the unresolved mapping could change. Physical scheduled replacement follows the verified attempts refresh.
     data_tests:
       - dbt_utils.unique_combination_of_columns:
           combination_of_columns: [attempt_key, domain_id, subdomain_id]

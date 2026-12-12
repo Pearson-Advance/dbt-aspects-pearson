@@ -5,7 +5,7 @@
         engine=aspects.get_engine("MergeTree()"),
         order_by="(ifNull(institution_id, ''), ifNull(ccx_id, ''), ifNull(actor_id, ''), exam_attempt_id)",
         refreshable={
-            "interval": "EVERY 4 HOUR",
+            "interval": var("pss_snapshot_refresh"),
             "depends_on": [target.schema ~ ".dim_course_blocks_mv"],
             "depends_on_validation": true,
         },

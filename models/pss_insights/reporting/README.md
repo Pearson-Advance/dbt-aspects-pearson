@@ -4,6 +4,7 @@ These reporting models supply the shared calculations for Instructor Class Insig
 
 | Current report | Stable row key | Measures |
 | --- | --- | --- |
+| `rpt_pss_class_course_grades_current` | Institution and CCX | Each minute, average the latest LMS grades of currently registered learners. A recorded zero counts and an unavailable grade is excluded. Includes the contributing learner count. |
 | `rpt_pss_class_metrics` | CCX | Class dates, roster and readiness counts, risk, attention, all support reasons, grade and content progress, practice/final averages, weakest practice objective, final pass rate and delivery totals. Includes eligible classes with empty rosters or unverified inventory. |
 | `rpt_pss_learner_progress` | CCX and registered actor | LMS course grade, distinct observed unit visits and applicable published units, readiness fraction/band/reason, score sums and counts, qualifying Final Exam attempts and learner pass outcome. The same actor ID can have memberships in several classes. |
 | `rpt_pss_class_activity_delivery` | CCX and applicable published master subsection | Type, order, registration, observed and verified participants, completion and difficulty. Includes published activities with no sitting. Sort Quiz/Lab difficulty by `activity_sequence`. |
@@ -103,7 +104,11 @@ only to the named institution, CCX, publication and period or activity, and expi
 at their declared cutoff. Without that historical evidence a missing Final sitting for a date window or an
 entire class with no recorded visits remains unverified.
 
-All five reporting tables use four-hour replacement refreshes. The restricted tables of unlinked MeasureUp attempts and native Final submissions follow the course-structure refresh. The reporting view combines unresolved submissions by provider and registered actor. The canonical attempt table waits for the native submissions refresh. Delivery, learner progress and class metrics consume the resulting evidence. Class/catalog coverage follows course structure. Delivery follows the catalog, canonical attempts and current activity scores. Learner progress follows structure, the catalog, attempts, scores and current readiness. The practice ranking follows eligible attempts, practice detail and unresolved MeasureUp attempts. Class metrics follows learner progress, delivery, catalog, practice detail and learner practice ranking status. The ClickHouse `*_mv` definitions declare these dependencies. Check `system.view_refreshes` for last success, duration, rows, failures and the next scheduled refresh. The interval is a schedule. Source export lag and failed parents affect actual freshness.
+The Class Insights attempt snapshot and weekly trend read `rpt_pss_activity_attempts`. Its native submissions input and the attempt table use `pss_attempt_refresh`, which defaults to `EVERY 1 MINUTE`. The attempt table runs after native submissions. Both read the latest available course structure, publication history and eligible roster. A newly published activity or enrollment can first appear on a later refresh when its source becomes available. The average course grade card also refreshes every minute.
+
+Other reporting tables use `pss_snapshot_refresh`, which defaults to `EVERY 5 MINUTE`. The unlinked-attempt report waits for the course structure. Delivery, learner progress, practice rankings and class metrics wait for the relevant upstream snapshots. Their ClickHouse `*_mv` definitions declare those dependencies. Set the two dbt variables independently when tuning an environment. Running dbt for the affected models applies the new schedules to existing materialized views.
+
+Inspect `system.view_refreshes` for last success, duration, rows read, failures and the next scheduled refresh. Source export, upstream readiness, query time and dashboard polling all contribute to the elapsed time until a learner's result appears.
 
 ## Validation and release
 

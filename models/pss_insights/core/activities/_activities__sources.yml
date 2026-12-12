@@ -24,3 +24,5 @@ sources:
           Open edX subsection completion for a learner in a licensed CCX at a
           published master revision. Each observation lists the subsections seen
           by that learner and the subset Open edX marked complete.
+      - name: pss_capa_submission_history
+        description: Source-timestamped CAPA score arrays and the last confirmed submission ordinal in an Open edX CCX.

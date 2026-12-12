@@ -72,7 +72,7 @@ models:
       One row per institution, CCX, registered actor, provider, whole Quiz sitting
       and taxonomy/domain/subdomain. Empty objective keys retain unassigned items.
       Filter original UTC sitting starts for a cohort of attempts. Scores reflect the latest corrected item records, including answers or corrections after a selected period ended. The
-      replacement is scheduled every four hours after the physical attempts, course tag captures, historical objectives
+      replacement is scheduled on the shared PSS refresh schedule after the physical attempts, course tag captures, historical objectives
       and both item evidence refreshes. New source corrections, roster or mapping
       changes may revise past rows. Apply authorized class/institution filters on read.
     data_tests:

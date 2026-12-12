@@ -70,6 +70,20 @@ unit_tests:
           course-v1:Org+Legacy+R: {native: equal_points}
           course-v1:Org+C+R: {measureup: binary_0_1}
     given:
+      - input: ref('int_pss_capa_quiz_items')
+        format: sql
+        rows: |
+          select 'institution' as institution_id, 'class' as ccx_id,
+            if(id='legacy','course-v1:Org+Legacy+R','course-v1:Org+C+R') as master_course,
+            'learner' as actor_id, 'section' as subsection_block_id, 'native:1' as claimed_attempt_key,
+            toDateTime64('2026-03-01',6,'UTC') as attempted_at, 'revision' as snapshot_id,
+            id as problem_block_id,
+            2. as earned_points, 3. as possible_points, 0 as unlinked_claims,
+            [(toUInt64(1),toUInt64(2),toUInt64(3))] as objective_keys,
+            arrayMap(x -> (toUInt64(1),toUInt64(2),toUInt64(x),'Domain',concat('Sub ',toString(x))),
+              multiIf(id='unapproved',[],id='single',[3],[3,4])) as labels,
+            'mapped' as mapping_status
+          from values('id String', 'single') where false
       - input: ref('int_pss_native_quiz_item_attribution')
         format: sql
         rows: |

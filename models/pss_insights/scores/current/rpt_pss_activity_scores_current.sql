@@ -4,7 +4,7 @@
         engine=aspects.get_engine("MergeTree()"),
         order_by="(ccx_id, actor_id, subsection_block_id)",
         refreshable={
-            "interval": "EVERY 4 HOUR",
+            "interval": var("pss_snapshot_refresh"),
             "depends_on": [
                 target.schema ~ ".rpt_pss_activity_attempts_mv",
                 target.schema ~ ".dim_course_blocks_mv",

@@ -35,7 +35,7 @@ models:
   - name: rpt_pss_activity_scores_current
     description: >-
       One current score assessment per eligible CCX, registered actor and applicable
-      current master subsection with score or sitting evidence. Replaced every four hours
+      current master subsection with score or sitting evidence. Replaced on the shared PSS refresh schedule
       after the PSS attempts and Aspects course structure refreshes. Score is a nullable
       Float64 percent. The default agreement rule publishes a value only when all current
       candidates supply the same valid score. Conflicting sources, retakes or missing

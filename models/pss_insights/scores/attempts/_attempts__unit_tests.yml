@@ -73,6 +73,23 @@ unit_tests:
       Check a legitimate zero, a legacy percent override, unfinished and out-of-scope
       evidence, unknown modes, and version conflicts.
     given:
+      - input: ref('int_pss_capa_quiz_submissions')
+        format: sql
+        rows: |
+          select 'C' as ccx_id, 'I' as institution_id, 'M' as master_course, 'learner' as actor_id, 'quiz' as subsection_block_id,
+            'p' as problem_block_id, 'native:capa:1:1:1' as attempt_key, toUInt32(1) as attempt_number,
+            toDateTime64('2026-03-10 09:00:00',6,'UTC') as submitted_at, 'pub' as attempt_catalog_snapshot_id,
+            'Quiz' as catalog_activity_type,'pub' as catalog_snapshot_id,true as activity_in_latest_publish,
+            'observed' as score_status,60.0 as score_pct where false
+      - input: ref('int_pss_skillable_submissions')
+        format: sql
+        rows: |
+          select 'C' as ccx_id, 'I' as institution_id, 'M' as master_course, 'learner' as actor_id,
+            'lab' as subsection_block_id, 'block' as master_block_id, 'block' as block_id, toUInt64(1) as instance_id,
+            toDateTime64('2026-03-10 09:00:00',6,'UTC') as attempted_at, attempted_at as attempt_finished_at,
+            attempted_at as first_parent_observed_at, 'pub' as attempt_catalog_snapshot_id, 'Lab' as catalog_activity_type,
+            'pub' as catalog_snapshot_id, true as activity_in_latest_publish, 'observed' as score_status, 60.0 as score_pct
+          where false
       - input: ref('int_pss_measureup_attempt_attribution')
         format: sql
         rows: |
