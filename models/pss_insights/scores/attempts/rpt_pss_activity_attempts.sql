@@ -242,28 +242,28 @@ where
 
 union all
 
--- The native submission records participation. The LMS subsection grade is a separate
--- snapshot.
+-- A grade can update only its matching submitted sitting. A missing grade retains the
+-- submission.
 select
-    ccx_id,
+    n.ccx_id as ccx_id,
     institution_id,
     master_course,
-    actor_id,
-    assumeNotNull(subsection_block_id) as subsection_block_id,
-    'Final Exam' as activity_type,
+    n.actor_id as actor_id,
+    assumeNotNull(n.subsection_block_id) as subsection_block_id,
+    activity_type,
     'classified' as classification_status,
     attempt_catalog_snapshot_id,
     catalog_activity_type,
     catalog_snapshot_id,
     activity_in_latest_publish,
     'native' as provider,
-    concat('native:', exam_attempt_id) as attempt_key,
-    exam_attempt_id,
+    concat('native:', n.exam_attempt_id) as attempt_key,
+    n.exam_attempt_id as exam_attempt_id,
     null as exam_test_id,
     null as lti_launch_event_id,
     null as launch_block_id,
     null as first_parent_observed_at,
-    subsection_block_id as master_block_id,
+    n.subsection_block_id as master_block_id,
     mode as raw_mode,
     mode,
     'submitted' as raw_state,
@@ -272,27 +272,45 @@ select
     attempt_finished_at,
     true as is_finished,
     null as provider_attempt_number,
-    null as raw_score,
-    null as score_unit,
-    'missing_score' as score_status,
-    null as score_pct,
-    null as is_passed,
+    toString(g.score_pct) as raw_score,
+    if(g.score_pct is not null, 'percent', null) as score_unit,
+    if(
+        empty(ifNull(g.score_status, '')), 'missing_score', g.score_status
+    ) as score_status,
+    toFloat64OrNull(toString(g.score_pct)) as score_pct,
+    if(
+        n.activity_type = 'Final Exam', g.score_pct >= policy.pass_mark_pct, null
+    ) as is_passed,
     null as catalog_test_id,
     null as version_updated_at,
     null as catalog_cut_score,
     'not_applicable' as version_status,
-    null as cut_score,
+    if(
+        n.activity_type = 'Final Exam',
+        toFloat64OrNull(toString(policy.pass_mark_pct)),
+        null
+    ) as cut_score,
     'approved' as eligibility_status,
     toUInt8(1) as is_participation,
     toUInt8(0) as is_eligible_practice,
-    toUInt8(1) as is_qualifying_final,
+    toUInt8(activity_type = 'Final Exam') as is_qualifying_final,
     toUInt8(1) as sequence_eligibility,
     'numbered' as numbering_status,
     row_number() over (
-        partition by ccx_id, actor_id, subsection_block_id
-        order by attempted_at, toUInt64(exam_attempt_id), attempt_key
+        partition by n.ccx_id, n.actor_id, n.subsection_block_id
+        order by attempted_at, toUInt64(n.exam_attempt_id), attempt_key
     ) as attempt_number
-from {{ ref("int_pss_native_final_submissions") }}
+from {{ ref("int_pss_native_submissions") }} as n
+left join
+    {{ ref("int_pss_native_sitting_grades") }} as g
+    on g.ccx_id = n.ccx_id
+    and g.actor_id = n.actor_id
+    and g.subsection_block_id = n.subsection_block_id
+    and g.exam_attempt_id = n.exam_attempt_id
+asof left join
+    {{ ref("int_pss_ccx_pass_mark_history") }} as policy
+    on n.ccx_id = policy.ccx_id
+    and assumeNotNull(n.attempted_at) >= policy.valid_from
 where linkage_status = 'linked'
 
 union all

@@ -9,16 +9,8 @@ with
             course_end,
             time_last_dumped,
             dump_id,
-            JSONExtract(
-                course_data_json, 'lowest_passing_grade', 'Nullable(Float64)'
-            ) as mark,
-            if(
-                JSONType(course_data_json, 'lowest_passing_grade')
-                in ('Int64', 'UInt64', 'Double')
-                and mark > 0
-                and mark <= 1,
-                round(mark * 100, 2),
-                null
+            toFloat64OrNull(
+                toString({{ pss_lms_pass_mark_pct("course_data_json") }})
             ) as mark_pct,
             parseDateTime64BestEffortOrNull(modified, 6, 'UTC') as modified_at,
             parseDateTime64BestEffortOrNull(time_last_dumped, 6, 'UTC') as dumped_at,

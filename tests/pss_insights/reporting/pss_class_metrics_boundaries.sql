@@ -54,8 +54,16 @@ with
                 multiIf(c.ccx_id in ('67', '68', '69'), '0.7', '0.5'), 18
             ) as practice_score_sum,
             1 as practice_score_count,
-            0.7 as final_score_sum,
-            1 as final_score_count,
+            -- Learner zero scored 60 and 80. In class 69 a second learner scored 100.
+            toDecimal128(
+                multiIf(
+                    n.number = 0, '1.4', c.ccx_id = '69' and n.number = 1, '1', '0'
+                ),
+                8
+            ) as final_score_sum,
+            multiIf(
+                n.number = 0, 2, c.ccx_id = '69' and n.number = 1, 1, 0
+            ) as final_score_count,
             toUInt8(n.number < 2) as final_attempted,
             if(n.number < 2, toUInt8(n.number = 0), null) as final_passed
         from classes as c
@@ -226,6 +234,7 @@ where
             or a.unresolved_registered_learners != 1
             or ifNull(a.avg_content_progress, -1) != 0.2
             or a.content_progress_learners != 2
+            or abs(ifNull(a.avg_final_exam_score, -1) - 0.7) > 0.000000001
             or a.final_pass_rate is not null
         )
     )
@@ -248,6 +257,7 @@ where
             or coalesce(a.weakest_practice_subdomain_score, -1) != 0.1
             or coalesce(a.weakest_practice_correct_items, 0) != 1
             or coalesce(a.weakest_practice_total_items, 0) != 10
+            or abs(ifNull(a.avg_final_exam_score, -1) - 0.8) > 0.000000001
             or coalesce(a.final_pass_rate, -1) != 0.5
         )
     )

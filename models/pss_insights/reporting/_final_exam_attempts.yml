@@ -1,0 +1,48 @@
+version: 2
+
+models:
+  - name: rpt_pss_final_exam_attempts
+    description: >-
+      One row per institution, CCX and sitting number for submitted Open edX Finals.
+      Filter on the authorized institution and class. Reads the canonical attempts
+      refresh. The average is a fraction over scored sittings. Passing requires the
+      CCX mark effective at the sitting start. The passer count is unavailable while
+      a learner's unresolved outcome could change it. Classes without submissions
+      have no attempt-number rows. The class KPI is the sitting-weighted average in
+      rpt_pss_class_metrics.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns: [institution_id, ccx_id, attempt_number]
+
+unit_tests:
+  - name: pss_final_attempt_chart_separates_retakes_pending_scores_and_classes
+    model: rpt_pss_final_exam_attempts
+    given:
+      - input: ref('rpt_pss_activity_attempts')
+        format: sql
+        rows: |
+          select 'institution' as institution_id, ccx_id, attempt_number, actor_id,
+            score_pct, cut_score, if(ccx_id='G', 0, score_pct >= cut_score) as is_passed, if(score_pct is null,'missing_score','observed') as score_status,
+            provider, activity_type, is_qualifying_final
+          from values('ccx_id String, attempt_number Nullable(UInt64), actor_id String, score_pct Nullable(Float64), cut_score Nullable(Float64), provider String, activity_type String, is_qualifying_final UInt8',
+            ('A',2,'learner',80,70,'native','Final Exam',1),
+            ('A',1,'learner',60,70,'native','Final Exam',1),
+            ('A',1,'learner',100,70,'native','Quiz',0),
+            ('A',1,'learner',99,70,'measureup','Practice Exam',0),
+            ('G',1,'learner',70.00125,70.00125,'native','Final Exam',1),
+            ('B',1,'learner',0,70,'native','Final Exam',1),
+            ('B',2,'learner',NULL,70,'native','Final Exam',1),
+            ('C',1,'learner',70,70,'native','Final Exam',1),
+            ('C',1,'learner',NULL,70,'native','Final Exam',1),
+            ('D',1,'learner',95,NULL,'native','Final Exam',1),
+            ('E',1,'learner',90,70,'native','Final Exam',0),
+            ('F',1,'first',0,70,'native','Final Exam',1),
+            ('F',1,'first',30,70,'native','Final Exam',1),
+            ('F',1,'second',90,70,'native','Final Exam',1))
+    expect:
+      format: sql
+      rows: |
+        select 'institution' as institution_id, * from values('ccx_id String, attempt_number UInt64, submitted_attempts UInt64, scored_attempts UInt64, avg_final_exam_score Nullable(Float64), learners_pending_outcome UInt64, passed_learners Nullable(UInt64)',
+          ('A',1,1,1,0.6,0,0), ('A',2,1,1,0.8,0,1),
+          ('G',1,1,1,0.7000125,0,0), ('B',1,1,1,0,0,0), ('B',2,1,0,NULL,1,NULL),
+          ('C',1,2,1,0.7,0,1), ('D',1,1,1,0.95,1,NULL), ('F',1,3,3,0.4,0,1))

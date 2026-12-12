@@ -76,7 +76,14 @@ models:
       - dbt_utils.expression_is_true:
           expression: "(numbering_status in ('numbered', 'source_ordinal')) = isNotNull(attempt_number) and (attempt_number is null or sequence_eligibility = 1)"
       - dbt_utils.expression_is_true:
-          expression: "(cut_score is null or cut_score between 0 and 100) and ((version_status = 'verified') = isNotNull(cut_score)) and (cut_score is null or cut_score = catalog_cut_score)"
+          expression: >-
+            (cut_score is null or cut_score between 0 and 100)
+            and if(provider = 'measureup',
+              ((version_status = 'verified') = isNotNull(cut_score))
+              and (cut_score is null or ifNull(cut_score = catalog_cut_score, false)),
+              version_status = 'not_applicable' and catalog_cut_score is null
+              and (cut_score is null or
+                (provider = 'native' and ifNull(activity_type = 'Final Exam', false) and cut_score > 0)))
       - dbt_utils.expression_is_true:
           expression: "(score_status = 'observed') = isNotNull(score_pct) and (score_pct is null or score_pct between 0 and 100)"
       - dbt_utils.expression_is_true:
@@ -132,9 +139,9 @@ models:
       - name: raw_score
         description: Source decimal text for MeasureUp. Native and Skillable sittings expose the normalized percentage as text when known.
       - name: score_pct
-        description: Nullable Float64 percent. The native exam submission event does not include an academic score. MeasureUp finalScore is a fraction by default. Unfinished MeasureUp records may carry provisional scores.
+        description: Nullable Float64 percent. A managed native submission can receive a separate authoritative grade with the same sitting ID, CCX, learner and subsection. MeasureUp finalScore is a fraction by default. Unfinished MeasureUp records may carry provisional scores.
       - name: is_passed
-        description: Nullable Bool. MeasureUp supplies the provider pass flag. Native submission events carry no academic pass status.
+        description: Nullable Bool. MeasureUp supplies the provider pass flag. Native pass outcomes are calculated in reporting from the sitting score and the applicable CCX cutoff.
       - name: exam_test_id
         description: Raw attempted ExamTest foreign key, including the original value when its catalog record is missing.
       - name: catalog_test_id
@@ -144,7 +151,7 @@ models:
       - name: catalog_cut_score
         description: Nullable Float64 percent validated from the referenced version's catalog. Independent of evidence that it applied at attempt time.
       - name: cut_score
-        description: Nullable Float64 percent. MeasureUp requires the referenced catalog version to exist at the start with a consistent observed threshold. Default Practice Exam pairing also requires matching launch and catalog products. Explicit version-pairing overrides retain precedence.
+        description: Nullable Float64 percent. A native Final uses the observed CCX CourseOverview cutoff effective at its start. MeasureUp requires the referenced catalog version to exist at the start with a consistent observed threshold. Default Practice Exam pairing also requires matching launch and catalog products. Explicit version-pairing overrides retain precedence.
       - name: is_participation
         description: Nullable UInt8 activity delivery evidence. By default, finished Practice Exam attempts in training or practice mode participate.
       - name: is_eligible_practice

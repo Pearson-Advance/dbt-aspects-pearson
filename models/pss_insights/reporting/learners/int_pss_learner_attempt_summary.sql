@@ -35,7 +35,9 @@ with
             if(
                 pass_mark between 0 and 100, score_pct >= pass_mark, null
             ) as policy_passed,
-            if(
+            multiIf(
+                final_provider = 'native',
+                attempt_passed,
                 attempt_passed is not null and attempt_passed != policy_passed,
                 null,
                 policy_passed

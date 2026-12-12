@@ -16,6 +16,28 @@ Group the eligible observations by their MeasureUp domain and subdomain IDs and 
 correct items by the sum of total items. The provider supplies the hierarchy for each test.
 New masters require no domain records or cross-provider mappings from operators.
 
+### Final Exam Attempts
+
+`rpt_pss_final_exam_attempts` groups submitted, numbered Open edX Finals by institution,
+CCX and attempt number. Filter by the authorized institution and CCX together. It reads
+the last refresh of `rpt_pss_activity_attempts`. The score is a fraction averaged over
+scored sittings. The passer count is distinct learners whose score reaches the CCX's
+observed passing threshold at the start of the sitting. A pending grade or unknown
+threshold makes the count unavailable when it could change the result.
+
+A timed or proctored CCX Final exposes its Open edX submission ID. The source supports
+whole-sitting grades for one synchronous, last-score CAPA problem or one individual
+Open Response block. dbt matches the CCX, learner, subsection and attempt ID and uses
+the highest source revision. A late regrade preserves the original sitting number
+and week. A withdrawn or unavailable grade remains pending. A recorded zero with
+a positive maximum contributes to the score average. Untimed subsections without
+whole-submission evidence produce no sitting. Each eligible scored sitting has equal
+weight in the class Final score KPI.
+
+New masters require no per-course analytics configuration. Historical current grades
+cannot reconstruct prior sittings, and destructive resets can erase responses. Only
+source-linked grade revisions with surviving evidence can populate those scores.
+
 ## Upstream evidence
 
 | Producer | Inputs used |
@@ -45,7 +67,7 @@ The packaged [master summary](../../../integration_tests/pss_reporting/fixture_m
 | --- | --- |
 | Readiness denominator | Count On Target, Borderline, At Risk and unavailable. Divide by observed registered learners with a calculated band at the latest readiness refresh. Report the number with no band alongside the denominator. Low starts at 80% On Target, Medium at 70%, and High is below 70%. A zero denominator leaves risk NULL. Medium and High need attention. For High risk, return every available Quiz, Lab or Practice Exam mean strictly below 70%. |
 | Learners in multiple visible active classes | Count each registered actor once per master. A missing or conflicting membership band keeps that actor’s master readiness unavailable. Expose the two causes and any unverified roster separately. |
-| Final Exam retakes and pass evidence | Divide distinct qualifying passers by distinct qualifying attempters. Any qualifying pass wins across visible memberships. Adjudicate a score using the rule for that exam. Disagreement with a recorded provider pass flag or unknown eligible evidence leaves the outcome unresolved if it could change the result. No attempters gives a NULL rate. Navy uses Open edX for its Final Exam. The current Aspects subsection score and CCX passing mark are available in the current scores report. A native timed or proctored submission establishes the attempt. The native grade event has no attempt ID. Its current score cannot establish a historical pass, so the native per-attempt score and pass-rate KPI can be unavailable. An explicitly configured legacy MeasureUp final uses its own verified cut score. |
+| Final Exam retakes and pass evidence | Divide distinct qualifying passers by distinct qualifying attempters. Any qualifying pass wins across visible memberships. Adjudicate a score using the rule for that exam. Disagreement with a recorded provider pass flag or unknown eligible evidence leaves the outcome unresolved if it could change the result. No attempters gives a NULL rate. Navy uses Open edX for its Final Exam. The current Aspects subsection score and CCX passing mark are available in the current scores report. A native timed or proctored submission establishes the attempt. An authoritative grade with the source attempt ID supplies its score. Ordinary current subsection grades lack this ID, so a sitting without a matching whole-exam grade has a pending outcome. An explicitly configured legacy MeasureUp final uses its own verified cut score. |
 | Weighting | Practice and Final Exam means weight each eligible scored attempt equally. Quiz and Lab means weight each available current learner/activity score equally. An item-weighted practice subdomain uses pooled correct divided by pooled total. Show the counts and coverage status with the weakest subdomain. |
 | Content progress | Divide distinct visited units by the applicable published units in the current CCX. Once a registered learner has a matched visit, other registered learners in the class can have zero observed progress. With no matched visits in the class, the ratio stays NULL unless the existing navigation coverage confirms a zero. A missing or empty unit denominator gives NULL. The class mean includes available learner ratios, including zeros. |
 | Period scope and empty rosters | Use the current roster, publication and policy. Use UTC attempt windows and the configured reporting timezone for class dates (UTC by default). An empty roster retains its known activity total and has NULL completed/remaining. An incomplete inventory or unresolved roster cannot certify a class completion total. |

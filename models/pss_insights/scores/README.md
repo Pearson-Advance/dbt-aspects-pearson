@@ -13,7 +13,17 @@ The score models join the registered learner in the exact CCX to the applicable 
 
 **Whole-activity evidence.** Course Licensing supplies the scoped enrollment and xAPI actor. The LTI launch must match the class and a single parent subsection in the exported course trees. A moved component, ambiguous parent, unmatched actor, contradictory product, or launch without a persisted attempt has an explicit diagnostic. The structure export has a dump timestamp and individual block edit times. A dated sitting requires its LTI block in the last received master dump at or before its start. A later dump that omits the block withholds linkage until it reappears. Competing dump IDs or inconsistent clocks leave that observation unresolved. Individual edits cannot backdate the parent relationship. A publish or dump that produced no rows at all requires independent reconciliation. The stored class and logical key can be reconciled through `int_pss_measureup_attempt_diagnostics`. The registrar, instructor and taxonomy joins never multiply attempt rows.
 
-**Native Final Exam.** Open edX identifies timed and proctored submissions by attempt ID. dbt counts a submitted Final once and uses its recorded start to select the publication and reporting period. The submission identifies participation. Its academic score, pass outcome and threshold by attempt remain unavailable. An ordinary graded subsection supplies a current score observation, with no whole-exam submission ID.
+**Native Final Exam.** A submitted timed or proctored CCX Final has an Open edX attempt ID.
+The source can issue a whole-sitting grade for a Final containing one synchronously
+graded CAPA problem configured to use its last score, or one individual Open Response
+block. The registered learner, CCX, exact subsection and attempt ID identify the
+sitting. Its highest verified grade revision supplies earned and possible points.
+An explicit withdrawal, a disputed revision, or an unsupported grading configuration
+leaves the score pending while its submission still counts. A zero with a positive
+maximum is a recorded score. The CCX cutoff effective at the sitting start determines
+the pass outcome. New masters use this flow without a CSV or per-course analytics
+configuration. Current subsection grades cannot reconstruct old sittings or responses
+erased by a destructive reset.
 
 **Publication at the time of evidence.** Each observed publication ends the previous one, even if the next publication is unmapped, empty or conflicting. Each CCX needs evidence of applicability in that revision. The attempt keeps its original class/actor/key when earlier Studio history cannot establish a type. Its historical type and affected eligibility stay unknown. A Quiz that later becomes a Final Exam keeps its Quiz classification at the earlier start. The observed attempt revision and current/last class catalog revision are separate columns. Missing publication changes and historical mapping approvals cannot be reconstructed from the initial backfill.
 
